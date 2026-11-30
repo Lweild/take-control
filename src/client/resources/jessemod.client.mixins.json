@@ -1,0 +1,19 @@
+{
+	"required": true,
+	"package": "com.jesse.jessemod.client.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"AbstractClientPlayerFovMixin",
+		"BossHealthOverlayAccessor",
+		"EntityTeamColorMixin",
+		"MinecraftAttackMixin",
+		"MinecraftGlowMixin",
+		"MouseHandlerMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}

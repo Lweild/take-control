@@ -1,0 +1,20 @@
+{
+	"replace": false,
+	"values": [
+		"minecraft:obsidian",
+		"minecraft:crying_obsidian",
+		"minecraft:anvil",
+		"minecraft:chipped_anvil",
+		"minecraft:damaged_anvil",
+		"minecraft:iron_block",
+		"minecraft:gold_block",
+		"minecraft:netherite_block",
+		"minecraft:raw_iron_block",
+		"minecraft:raw_gold_block",
+		"minecraft:ancient_debris",
+		"minecraft:respawn_anchor",
+		"minecraft:lodestone",
+		"minecraft:heavy_core",
+		"minecraft:reinforced_deepslate"
+	]
+}

@@ -1,0 +1,69 @@
+package com.jesse.jessemod;
+
+import com.jesse.jessemod.ability.EvadeAbility;
+import com.jesse.jessemod.ability.LaunchAbility;
+import com.jesse.jessemod.ability.SeizeAbility;
+import com.jesse.jessemod.ability.ShieldAbility;
+import com.jesse.jessemod.config.JesseModConfig;
+import com.jesse.jessemod.network.ModNetworking;
+import com.jesse.jessemod.power.PowerManager;
+import com.jesse.jessemod.registry.ModAttachments;
+import com.jesse.jessemod.registry.ModComponents;
+import com.jesse.jessemod.registry.ModEntities;
+import com.jesse.jessemod.registry.ModItems;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.InteractionResult;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Paranatural powers for Minecraft: a shape-shifting sidearm with regenerating
+ * ammo, plus Launch, Seize, Levitate, Evade and Shield powered by regenerating energy.
+ */
+public class JesseMod implements ModInitializer {
+	public static final String MOD_ID = "jessemod";
+	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+
+	@Override
+	public void onInitialize() {
+		// Tunable values first (config/jessemod.json), so everything below sees them.
+		JesseModConfig.loadAndApply();
+		// Order matters: the item references the component, which must be registered first.
+		ModComponents.init();
+		ModAttachments.init();
+		ModEntities.init();
+		ModItems.init();
+		ModNetworking.init();
+
+		ServerTickEvents.END_SERVER_TICK.register(PowerManager::tickServer);
+		ServerTickEvents.END_LEVEL_TICK.register(SeizeAbility::tickVisuals);
+		ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> SeizeAbility.onEntityLoad(entity));
+		ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> SeizeAbility.onEntityUnload(entity));
+		// Order matters: a parry blocks a hit first, so it costs the shield nothing.
+		ServerLivingEntityEvents.ALLOW_DAMAGE.register(EvadeAbility::allowDamage);
+		ServerLivingEntityEvents.ALLOW_DAMAGE.register(ShieldAbility::allowDamage);
+		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> ShieldAbility.onDeath(entity));
+		// No melee under the shield (mining still works).
+		AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) ->
+				ShieldAbility.refuseIfShielded(player) ? InteractionResult.FAIL : InteractionResult.PASS);
+		// Launch objects are never saved: settle them before players are saved on shutdown,
+		// and when a player leaves the level they are in (logout is PlayerListMixin).
+		ServerLifecycleEvents.SERVER_STOPPING.register(server ->
+				server.getPlayerList().getPlayers().forEach(p -> LaunchAbility.settleAll(p, p.level())));
+		ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) ->
+				LaunchAbility.settleAll(player, origin));
+
+		LOGGER.info("Jesse Mod loaded: weapon forms, Launch, Seize, Levitate, Evade, Shield");
+	}
+
+	public static Identifier id(String path) {
+		return Identifier.fromNamespaceAndPath(MOD_ID, path);
+	}
+}

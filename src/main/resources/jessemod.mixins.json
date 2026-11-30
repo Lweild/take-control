@@ -1,0 +1,23 @@
+{
+	"required": true,
+	"package": "com.jesse.jessemod.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"mixins": [
+		"BlockStateUseItemMixin",
+		"EntityDeflectionMixin",
+		"ItemStackShieldMixin",
+		"LivingEntityAccessor",
+		"LivingEntityGravityMixin",
+		"MobAccessor",
+		"MobSetTargetMixin",
+		"PlayerListMixin",
+		"PlayerFlyingSpeedMixin",
+		"ServerGamePacketListenerImplAccessor"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}

@@ -1,0 +1,177 @@
+package com.jesse.jessemod.ability;
+
+import com.jesse.jessemod.power.PowerConfig;
+import com.jesse.jessemod.power.PowerManager;
+import com.jesse.jessemod.power.PowerState;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
+import com.jesse.jessemod.mixin.LivingEntityAccessor;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.ProjectileDeflection;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Evade: a fast 10-block dash in the direction of the movement keys (or forward).
+ * Works on the ground, mid-air, while levitating and while holding Launch objects.
+ * Walls stop it early.
+ * <p>
+ * The dash covers its distance in equal steps (velocity re-applied every tick),
+ * then sends one "stop" so it ends crisply instead of sliding on with air drag.
+ * <p>
+ * Sneak + Evade is a <b>parry</b> instead: no dash, but for a short window any hit from a
+ * mob or player is blocked (the attacker is knocked back) and projectiles are sent back the
+ * way they came. It costs half an Evade up front and the other half only if it blocks something.
+ */
+public final class EvadeAbility {
+	private EvadeAbility() {}
+
+	public static void tryEvade(ServerPlayer player, float dirX, float dirZ, boolean parry) {
+		PowerState state = PowerManager.get(player);
+		if (state.evadeCooldown > 0 || isDashing(state) || state.parryTicks > 0 || player.isSpectator()) return;
+		if (parry) {
+			tryParry(player, state);
+			return;
+		}
+		if (player.isPassenger()) return;
+
+		Vec3 dir = new Vec3(dirX, 0, dirZ);
+		if (!Double.isFinite(dir.x) || !Double.isFinite(dir.z) || dir.lengthSqr() < 1.0E-4) {
+			// Default: forward along where the player is facing.
+			float yawRad = player.getYRot() * Mth.DEG_TO_RAD;
+			dir = new Vec3(-Mth.sin(yawRad), 0, Mth.cos(yawRad));
+		}
+		dir = dir.normalize();
+
+		if (!PowerManager.trySpendEnergy(player, state, PowerConfig.EVADE_COST)) return;
+
+		state.dashRemaining = PowerConfig.EVADE_DISTANCE;
+		state.dashStopPending = false;
+		state.dashX = dir.x;
+		state.dashZ = dir.z;
+		state.evadeCooldown = PowerConfig.EVADE_COOLDOWN;
+
+		player.level().sendParticles(ParticleTypes.CLOUD, player.getX(), player.getY() + 0.9, player.getZ(),
+				10, 0.25, 0.4, 0.25, 0.02);
+		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.BREEZE_JUMP, SoundSource.PLAYERS, 0.8f, 1.4f);
+		applyDash(player, state);
+	}
+
+	// ---- Parry ------------------------------------------------------------------
+
+	private static void tryParry(ServerPlayer player, PowerState state) {
+		if (!PowerManager.trySpendEnergy(player, state, PowerConfig.EVADE_COST * 0.5f)) return;
+		state.parryTicks = PowerConfig.PARRY_WINDOW_TICKS;
+		state.parryLanded = false;
+		state.evadeCooldown = PowerConfig.EVADE_COOLDOWN;
+		ServerLevel level = player.level();
+		level.sendParticles(ParticleTypes.ENCHANTED_HIT, player.getX(), player.getY() + 1.0, player.getZ(),
+				16, 0.6, 0.5, 0.6, 0.1);
+		level.playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.TRIDENT_RETURN, SoundSource.PLAYERS, 0.9f, 1.6f);
+	}
+
+	/** Only attackers this close get shoved (melee); ranged hits are blocked without a shove. */
+	private static final double MELEE_SHOVE_RANGE = 4.5;
+
+	public static boolean isParrying(ServerPlayer player) {
+		return PowerManager.get(player).parryTicks > 0;
+	}
+
+	/**
+	 * Fabric's ALLOW_DAMAGE: while parrying, cancel any hit that has a mob or player behind it
+	 * (melee, magic, explosions they caused). Environmental damage (fall, fire, void...) still lands.
+	 */
+	public static boolean allowDamage(LivingEntity entity, DamageSource source, float amount) {
+		if (!(entity instanceof ServerPlayer player) || !isParrying(player)) return true;
+		// A living attacker (a projectile's source is its shooter). Falling anvils / dripstone name
+		// the falling block as their cause: that's environmental, it still lands.
+		Entity attacker = source.getEntity();
+		if (!(attacker instanceof LivingEntity) || attacker == player) return true;
+		// Thorns is a reflex of what *you* hit, not an attack on you.
+		if (source.is(DamageTypes.THORNS)) return true;
+		// Vanilla drops this hit anyway (hurt cooldown): nothing was blocked, so don't charge for it.
+		if (player.invulnerableTime > 10 && !source.is(DamageTypeTags.BYPASSES_COOLDOWN)
+				&& amount <= ((LivingEntityAccessor) player).jessemod$getLastHurt()) {
+			return true;
+		}
+		Entity direct = source.getDirectEntity();
+		boolean melee = direct == attacker && !source.is(DamageTypeTags.IS_PROJECTILE)
+				&& !source.is(DamageTypeTags.IS_EXPLOSION) && attacker.distanceToSqr(player) <= MELEE_SHOVE_RANGE * MELEE_SHOVE_RANGE;
+		if (melee && direct instanceof LivingEntity hitter) {
+			// Melee: shove the attacker away from you.
+			Vec3 away = new Vec3(hitter.getX() - player.getX(), 0, hitter.getZ() - player.getZ());
+			if (away.lengthSqr() < 1.0E-4) away = player.getLookAngle().multiply(1, 0, 1);
+			hitter.setDeltaMovement(hitter.getDeltaMovement().add(away.normalize().scale(1.2)).add(0, 0.35, 0));
+			hitter.hurtMarked = true;
+		}
+		parryLanded(player);
+		return false;
+	}
+
+	/** Deflection for a projectile hitting a parrying player: straight back at full speed. */
+	public static ProjectileDeflection parryProjectile(ServerPlayer player) {
+		return (projectile, deflector, random) -> {
+			projectile.setDeltaMovement(projectile.getDeltaMovement().scale(-1.0));
+			projectile.hurtMarked = true;
+			parryLanded(player);
+		};
+	}
+
+	/**
+	 * A hit was blocked: pay the parry's second half (once per parry, so a successful parry
+	 * costs the same as a dash; if you're short, it takes what's left), plus feedback.
+	 */
+	private static void parryLanded(ServerPlayer player) {
+		PowerState state = PowerManager.get(player);
+		if (!state.parryLanded) {
+			state.parryLanded = true;
+			if (!player.isCreative()) {
+				state.energy = Math.max(0f, state.energy - PowerConfig.EVADE_COST * 0.5f);
+				state.energyRegenDelay = PowerConfig.ENERGY_REGEN_DELAY;
+			}
+		}
+		ServerLevel level = player.level();
+		level.sendParticles(ParticleTypes.CRIT, player.getX(), player.getY() + 1.0, player.getZ(), 12, 0.4, 0.4, 0.4, 0.3);
+		level.playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.SHIELD_BLOCK.value(), SoundSource.PLAYERS, 1.0f, 1.3f);
+	}
+
+	private static boolean isDashing(PowerState state) {
+		return state.dashRemaining > 0 || state.dashStopPending;
+	}
+
+	public static void tick(ServerPlayer player, PowerState state) {
+		if (state.parryTicks > 0) state.parryTicks--;
+		if (isDashing(state)) {
+			applyDash(player, state);
+		}
+	}
+
+	private static void applyDash(ServerPlayer player, PowerState state) {
+		if (state.dashRemaining > 0) {
+			double step = Math.min(PowerConfig.EVADE_SPEED, state.dashRemaining);
+			state.dashRemaining -= step;
+			// Flat dash: no vertical velocity, so an air-dash briefly "hangs" like in the game.
+			player.setDeltaMovement(state.dashX * step, 0.0, state.dashZ * step);
+			if (state.dashRemaining <= 0) state.dashStopPending = true;
+			player.level().sendParticles(ParticleTypes.POOF, player.getX(), player.getY() + 0.6, player.getZ(),
+					2, 0.15, 0.3, 0.15, 0.0);
+		} else {
+			// Arrived: a little momentum, not a long air-drag slide.
+			player.setDeltaMovement(state.dashX * 0.1, 0.0, state.dashZ * 0.1);
+			state.dashStopPending = false;
+		}
+		// hurtMarked makes the server send this velocity to the client, which owns player movement.
+		player.hurtMarked = true;
+		player.resetFallDistance();
+	}
+}

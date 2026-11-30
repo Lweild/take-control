@@ -1,0 +1,194 @@
+package com.jesse.jessemod.network;
+
+import com.jesse.jessemod.JesseMod;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+
+import java.util.List;
+
+/**
+ * Every packet the mod sends. Client -> server packets only carry *intent*
+ * (which key was pressed, what the client was aiming at); the server re-checks
+ * range, energy, ammo and line-of-sight before doing anything.
+ */
+public final class ModPayloads {
+	private ModPayloads() {}
+
+	private static <T extends CustomPacketPayload> CustomPacketPayload.Type<T> payloadType(String name) {
+		return new CustomPacketPayload.Type<>(JesseMod.id(name));
+	}
+
+	/** Cycle the held Service Weapon to its next (or previous) form. */
+	public record SwitchForm(boolean backwards) implements CustomPacketPayload {
+		public static final Type<SwitchForm> TYPE = payloadType("switch_form");
+		public static final StreamCodec<RegistryFriendlyByteBuf, SwitchForm> CODEC =
+				StreamCodec.composite(ByteBufCodecs.BOOL, SwitchForm::backwards, SwitchForm::new);
+
+		@Override
+		public Type<SwitchForm> type() {
+			return TYPE;
+		}
+	}
+
+	/** Form wheel: switch the held Service Weapon straight to this form (WeaponForm ordinal). */
+	public record SelectForm(int form) implements CustomPacketPayload {
+		public static final Type<SelectForm> TYPE = payloadType("select_form");
+		public static final StreamCodec<RegistryFriendlyByteBuf, SelectForm> CODEC =
+				StreamCodec.composite(ByteBufCodecs.VAR_INT, SelectForm::form, SelectForm::new);
+
+		@Override
+		public Type<SelectForm> type() {
+			return TYPE;
+		}
+	}
+
+	/**
+	 * Pick up one more Launch object: the weakened mob {@code mobId} if >= 0,
+	 * otherwise the block at {@code pos}. (Launch key when empty-handed, right-click after.)
+	 */
+	public record LaunchGrab(BlockPos pos, int entityId) implements CustomPacketPayload {
+		public static final Type<LaunchGrab> TYPE = payloadType("launch_grab");
+		public static final StreamCodec<RegistryFriendlyByteBuf, LaunchGrab> CODEC = StreamCodec.composite(
+				BlockPos.STREAM_CODEC, LaunchGrab::pos,
+				ByteBufCodecs.VAR_INT, LaunchGrab::entityId,
+				LaunchGrab::new);
+
+		@Override
+		public Type<LaunchGrab> type() {
+			return TYPE;
+		}
+	}
+
+	/**
+	 * Launch key while holding: throw everything at once. Objects are dealt out to
+	 * {@code targetIds} in order (one target gets everything; three targets get one each).
+	 * Empty = straight ahead.
+	 */
+	public record LaunchThrow(List<Integer> targetIds) implements CustomPacketPayload {
+		public static final Type<LaunchThrow> TYPE = payloadType("launch_throw");
+		public static final StreamCodec<RegistryFriendlyByteBuf, LaunchThrow> CODEC = StreamCodec.composite(
+				ByteBufCodecs.VAR_INT.apply(ByteBufCodecs.list(8)), LaunchThrow::targetIds,
+				LaunchThrow::new);
+
+		@Override
+		public Type<LaunchThrow> type() {
+			return TYPE;
+		}
+	}
+
+	/** Seize key: try to take control of the given (weakened) mob. */
+	public record Seize(int entityId) implements CustomPacketPayload {
+		public static final Type<Seize> TYPE = payloadType("seize");
+		public static final StreamCodec<RegistryFriendlyByteBuf, Seize> CODEC =
+				StreamCodec.composite(ByteBufCodecs.VAR_INT, Seize::entityId, Seize::new);
+
+		@Override
+		public Type<Seize> type() {
+			return TYPE;
+		}
+	}
+
+	/** Evade key: dash along this horizontal world-space direction, or parry if Sneak was held. */
+	public record Evade(float dirX, float dirZ, boolean parry) implements CustomPacketPayload {
+		public static final Type<Evade> TYPE = payloadType("evade");
+		public static final StreamCodec<RegistryFriendlyByteBuf, Evade> CODEC = StreamCodec.composite(
+				ByteBufCodecs.FLOAT, Evade::dirX,
+				ByteBufCodecs.FLOAT, Evade::dirZ,
+				ByteBufCodecs.BOOL, Evade::parry,
+				Evade::new);
+
+		@Override
+		public Type<Evade> type() {
+			return TYPE;
+		}
+	}
+
+	/** The client's levitation state machine changed phase (see {@code LevitationPhase}). */
+	public record Levitate(int phase) implements CustomPacketPayload {
+		public static final Type<Levitate> TYPE = payloadType("levitate");
+		public static final StreamCodec<RegistryFriendlyByteBuf, Levitate> CODEC =
+				StreamCodec.composite(ByteBufCodecs.VAR_INT, Levitate::phase, Levitate::new);
+
+		@Override
+		public Type<Levitate> type() {
+			return TYPE;
+		}
+	}
+
+	/** Left mouse button pressed / released while holding the Service Weapon. */
+	public record Trigger(boolean down) implements CustomPacketPayload {
+		public static final Type<Trigger> TYPE = payloadType("trigger");
+		public static final StreamCodec<RegistryFriendlyByteBuf, Trigger> CODEC =
+				StreamCodec.composite(ByteBufCodecs.BOOL, Trigger::down, Trigger::new);
+
+		@Override
+		public Type<Trigger> type() {
+			return TYPE;
+		}
+	}
+
+	/** Sneak + Launch: take a block from the offhand / hotbar. */
+	public record LaunchFromInventory() implements CustomPacketPayload {
+		public static final Type<LaunchFromInventory> TYPE = payloadType("launch_from_inventory");
+		public static final StreamCodec<RegistryFriendlyByteBuf, LaunchFromInventory> CODEC = StreamCodec.unit(new LaunchFromInventory());
+
+		@Override
+		public Type<LaunchFromInventory> type() {
+			return TYPE;
+		}
+	}
+
+	/** Shield key: raise the shield, or lower it if it's up. */
+	public record Shield() implements CustomPacketPayload {
+		public static final Type<Shield> TYPE = payloadType("shield");
+		public static final StreamCodec<RegistryFriendlyByteBuf, Shield> CODEC = StreamCodec.unit(new Shield());
+
+		@Override
+		public Type<Shield> type() {
+			return TYPE;
+		}
+	}
+
+	/** Cancel Launch key: send the held block back to where it came from. */
+	public record CancelLaunch() implements CustomPacketPayload {
+		public static final Type<CancelLaunch> TYPE = payloadType("cancel_launch");
+		public static final StreamCodec<RegistryFriendlyByteBuf, CancelLaunch> CODEC = StreamCodec.unit(new CancelLaunch());
+
+		@Override
+		public Type<CancelLaunch> type() {
+			return TYPE;
+		}
+	}
+
+	/** Server -> client on join: the server's tunable values (JesseModConfig JSON), so HUD and prediction match. */
+	public record ConfigSync(String json) implements CustomPacketPayload {
+		public static final Type<ConfigSync> TYPE = payloadType("config_sync");
+		public static final StreamCodec<RegistryFriendlyByteBuf, ConfigSync> CODEC =
+				StreamCodec.composite(ByteBufCodecs.stringUtf8(65536), ConfigSync::json, ConfigSync::new);
+
+		@Override
+		public Type<ConfigSync> type() {
+			return TYPE;
+		}
+	}
+
+	/** Server -> client: the numbers the HUD needs. */
+	public record PowerSync(float ammo, float energy, boolean overheated, int heldCount)
+			implements CustomPacketPayload {
+		public static final Type<PowerSync> TYPE = payloadType("power_sync");
+		public static final StreamCodec<RegistryFriendlyByteBuf, PowerSync> CODEC = StreamCodec.composite(
+				ByteBufCodecs.FLOAT, PowerSync::ammo,
+				ByteBufCodecs.FLOAT, PowerSync::energy,
+				ByteBufCodecs.BOOL, PowerSync::overheated,
+				ByteBufCodecs.VAR_INT, PowerSync::heldCount,
+				PowerSync::new);
+
+		@Override
+		public Type<PowerSync> type() {
+			return TYPE;
+		}
+	}
+}

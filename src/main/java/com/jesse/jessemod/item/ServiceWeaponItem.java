@@ -1,0 +1,193 @@
+package com.jesse.jessemod.item;
+
+import com.jesse.jessemod.power.PowerConfig;
+import com.jesse.jessemod.power.PowerManager;
+import com.jesse.jessemod.power.WeaponForm;
+import com.jesse.jessemod.registry.ModComponents;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemUseAnimation;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.component.TooltipDisplay;
+import net.minecraft.world.level.Level;
+
+import java.util.function.Consumer;
+
+/**
+ * The shape-shifting sidearm. Left-click fires (see {@link WeaponFiring});
+ * right-click aims: zoom in and tighten the spread while held.
+ * The current {@link WeaponForm} is stored on the stack.
+ */
+public class ServiceWeaponItem extends Item {
+	private static final int AIM_DURATION = 72000;
+	/** Charge form: first round ready after this many ticks, then one more every {@link #CHARGE_ROUND_INTERVAL}. */
+	private static final int CHARGE_FIRST_ROUND = 8;
+	private static final int CHARGE_ROUND_INTERVAL = 12;
+	private static final int CHARGE_MAX_ROUNDS = 3;
+	/** Server-side slack for release timing (see WeaponFiring.releaseCharged). */
+	public static final int CHARGE_TOLERANCE_TICKS = 1;
+
+	/** Recovery after a charged shot before a new charge starts building (client HUD mirrors this). */
+	public static int recoveryTicks(WeaponForm form) {
+		return switch (form) {
+			case PIERCE -> 10;
+			case CHARGE -> 12;
+			default -> 0;
+		};
+	}
+
+	/**
+	 * Shots the server will allow right now: ammo > 0 permits a shot even below cost
+	 * (see PowerManager.trySpendAmmo), and none while overheated.
+	 */
+	public static int shotsAvailable(WeaponForm form, float ammo, boolean overheated) {
+		if (overheated || ammo <= 0f) return 0;
+		return Math.min(shotsPerFullAmmo(form), (int) Math.ceil(ammo / form.ammoCost - 1.0E-4));
+	}
+
+	public ServiceWeaponItem(Properties properties) {
+		super(properties);
+	}
+
+	public static WeaponForm getForm(ItemStack stack) {
+		return stack.getOrDefault(ModComponents.WEAPON_FORM, WeaponForm.GRIP);
+	}
+
+	public static boolean isWeapon(ItemStack stack) {
+		return stack.getItem() instanceof ServiceWeaponItem;
+	}
+
+	/** How many Charge rounds a hold of {@code ticksHeld} has built up. */
+	public static int chargeRounds(int ticksHeld) {
+		if (ticksHeld < CHARGE_FIRST_ROUND) return 0;
+		return Math.min(CHARGE_MAX_ROUNDS, 1 + (ticksHeld - CHARGE_FIRST_ROUND) / CHARGE_ROUND_INTERVAL);
+	}
+
+	/** True on the exact tick another Charge round becomes ready. */
+	public static boolean isChargeRoundThreshold(int ticksHeld) {
+		int sinceFirst = ticksHeld - CHARGE_FIRST_ROUND;
+		return sinceFirst >= 0 && sinceFirst % CHARGE_ROUND_INTERVAL == 0
+				&& sinceFirst <= CHARGE_ROUND_INTERVAL * (CHARGE_MAX_ROUNDS - 1);
+	}
+
+	/**
+	 * Shots a full magazine gives in this form (the HUD ring shows one segment per shot):
+	 * Grip 13, Shatter 5, Spin 32, Pierce 3, Charge 4. The last shot is allowed even if it
+	 * costs more than what's left, hence the round-up.
+	 */
+	public static int shotsPerFullAmmo(WeaponForm form) {
+		return Math.max(1, (int) Math.ceil(PowerConfig.MAX_AMMO / form.ammoCost - 1.0E-4));
+	}
+
+	/** How many charge stages the HUD shows: Pierce has one, Charge one per round. */
+	public static int chargeStages(WeaponForm form) {
+		return switch (form) {
+			case PIERCE -> 1;
+			case CHARGE -> CHARGE_MAX_ROUNDS;
+			default -> 0;
+		};
+	}
+
+	/** 0..1 fill of charge stage {@code stage} after holding the trigger for {@code ticksHeld}. */
+	public static float chargeStageFill(WeaponForm form, int stage, float ticksHeld) {
+		float start;
+		float length;
+		if (form == WeaponForm.PIERCE) {
+			start = 0;
+			length = form.cooldown;
+		} else if (form == WeaponForm.CHARGE) {
+			start = stage == 0 ? 0 : CHARGE_FIRST_ROUND + (stage - 1) * CHARGE_ROUND_INTERVAL;
+			length = stage == 0 ? CHARGE_FIRST_ROUND : CHARGE_ROUND_INTERVAL;
+		} else {
+			return 0f;
+		}
+		return Math.max(0f, Math.min(1f, (ticksHeld - start) / length));
+	}
+
+	/** 0..1 charge progress for the HUD. */
+	public static float chargeProgress(WeaponForm form, int ticksHeld) {
+		return switch (form) {
+			case PIERCE -> Math.min(1f, ticksHeld / (float) form.cooldown);
+			case CHARGE -> Math.min(1f, ticksHeld / (float) (CHARGE_FIRST_ROUND + CHARGE_ROUND_INTERVAL * (CHARGE_MAX_ROUNDS - 1)));
+			default -> 0f;
+		};
+	}
+
+	// ---- Item behaviour: right-click = aim -----------------------------------
+
+	@Override
+	public InteractionResult use(Level level, Player player, InteractionHand hand) {
+		if (hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
+		player.startUsingItem(hand);
+		return InteractionResult.CONSUME;
+	}
+
+	@Override
+	public int getUseDuration(ItemStack stack, LivingEntity entity) {
+		return AIM_DURATION;
+	}
+
+	@Override
+	public ItemUseAnimation getUseAnimation(ItemStack stack) {
+		return ItemUseAnimation.NONE;
+	}
+
+	@Override
+	public Component getName(ItemStack stack) {
+		return Component.translatable(this.getDescriptionId()).append(" (").append(getForm(stack).displayName()).append(")");
+	}
+
+	@Override
+	public void appendHoverText(ItemStack stack, TooltipContext context, TooltipDisplay display,
+								Consumer<Component> tooltip, TooltipFlag flag) {
+		WeaponForm form = getForm(stack);
+		tooltip.accept(Component.translatable("item.jessemod.service_weapon.form", form.displayName()).withStyle(ChatFormatting.GOLD));
+		tooltip.accept(Component.translatable("item.jessemod.service_weapon.desc." + form.getSerializedName()).withStyle(ChatFormatting.GRAY));
+		tooltip.accept(Component.translatable("item.jessemod.service_weapon.hint").withStyle(ChatFormatting.DARK_GRAY));
+	}
+
+	// ---- Form switching (from the keybind packet) ------------------------------
+
+	/** Tap of the Switch Form key: cycle to the next (or previous) form. */
+	public static void switchForm(ServerPlayer player, boolean backwards) {
+		ItemStack stack = heldWeapon(player);
+		if (stack != null) {
+			applyForm(player, stack, backwards ? getForm(stack).previous() : getForm(stack).next());
+		}
+	}
+
+	/** Form wheel: jump straight to {@code ordinal}. */
+	public static void selectForm(ServerPlayer player, int ordinal) {
+		WeaponForm[] forms = WeaponForm.values();
+		if (ordinal < 0 || ordinal >= forms.length) return;
+		ItemStack stack = heldWeapon(player);
+		if (stack != null && getForm(stack) != forms[ordinal]) {
+			applyForm(player, stack, forms[ordinal]);
+		}
+	}
+
+	private static ItemStack heldWeapon(ServerPlayer player) {
+		if (isWeapon(player.getMainHandItem())) return player.getMainHandItem();
+		if (isWeapon(player.getOffhandItem())) return player.getOffhandItem();
+		player.sendOverlayMessage(Component.translatable("message.jessemod.no_weapon").withStyle(ChatFormatting.RED));
+		return null;
+	}
+
+	private static void applyForm(ServerPlayer player, ItemStack stack, WeaponForm next) {
+		PowerManager.get(player).triggerHeld = false; // a half-charged shot doesn't carry over
+		stack.set(ModComponents.WEAPON_FORM, next);
+		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.ARMOR_EQUIP_IRON.value(), SoundSource.PLAYERS, 0.8f, 1.4f);
+		player.sendOverlayMessage(Component.translatable("message.jessemod.form_switched", next.displayName())
+				.withColor(next.color & 0xFFFFFF));
+	}
+}

@@ -1,0 +1,1213 @@
+package com.jesse.jessemod.test;
+
+import com.jesse.jessemod.ability.LaunchAbility;
+import com.jesse.jessemod.ability.ShieldAbility;
+import com.jesse.jessemod.client.ClientAbilityController;
+import com.jesse.jessemod.client.ClientFormWheel;
+import com.jesse.jessemod.client.ClientLevitation;
+import com.jesse.jessemod.client.ModKeyMappings;
+import com.jesse.jessemod.client.config.JesseModConfigScreen;
+import com.jesse.jessemod.config.JesseModConfig;
+import com.jesse.jessemod.entity.LaunchDamage;
+import com.jesse.jessemod.entity.LaunchedBlockEntity;
+import com.jesse.jessemod.item.ServiceWeaponItem;
+import com.jesse.jessemod.power.LevitationPhase;
+import com.jesse.jessemod.power.PowerConfig;
+import com.jesse.jessemod.power.PowerManager;
+import com.jesse.jessemod.power.PowerState;
+import com.jesse.jessemod.power.WeaponForm;
+import com.jesse.jessemod.registry.ModAttachments;
+import com.jesse.jessemod.registry.ModComponents;
+import com.jesse.jessemod.registry.ModItems;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.client.CameraType;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.entity.projectile.arrow.Arrow;
+import net.minecraft.world.entity.monster.zombie.Husk;
+import net.minecraft.world.entity.monster.zombie.Zombie;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * End-to-end check of every power, driven through the real inputs:
+ * keypress / mouse -> client logic -> packet -> server logic -> world state.
+ * Run with {@code ./gradlew runClientGameTest}; screenshots land in
+ * build/run/clientGameTest/screenshots.
+ */
+public class JesseModClientGameTest implements FabricClientGameTest {
+	private TestServerContext server;
+	private BlockPos base;
+
+	@Override
+	public void runTest(ClientGameTestContext ctx) {
+		try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
+			server = world.getServer();
+			// Keep the test window quiet: master volume at 20%.
+			ctx.runOnClient(mc -> mc.options.getSoundSourceOptionInstance(SoundSource.MASTER).set(0.2));
+			world.getConnection().waitForChunksRender();
+			setUpArena();
+			ctx.waitTicks(5);
+
+			testFiringAndAiming(ctx);
+			testFormWheel(ctx);
+			testFormDamage(ctx);
+			testLaunch(ctx);
+			testSeize(ctx);
+			testEvade(ctx);
+			testShield(ctx);
+			testLevitate(ctx);
+
+			ctx.takeScreenshot("jessemod_final_hud");
+
+			// The Mod Menu settings screen (Cloth Config) builds and opens.
+			ctx.setScreen(() -> JesseModConfigScreen.create(null));
+			ctx.waitTicks(5);
+			ctx.takeScreenshot("jessemod_config_screen");
+			ctx.setScreen(() -> null);
+			ctx.waitTicks(3);
+
+			// With a vanilla boss bar showing, the energy bar must move below it.
+			world.getServer().runCommand("bossbar add jessemod:test \"Test Boss\"");
+			world.getServer().runCommand("bossbar set jessemod:test players @a");
+			ctx.waitTicks(5);
+			ctx.takeScreenshot("jessemod_hud_with_bossbar");
+			world.getServer().runCommand("bossbar remove jessemod:test");
+		}
+	}
+
+	// ---- Setup / helpers ------------------------------------------------------
+
+	private void setUpArena() {
+		server.runCommand("gamemode survival @a");
+		server.runCommand("difficulty easy");
+		server.runCommand("time set midnight");
+		server.runCommand("gamerule doDaylightCycle false");
+		server.runCommand("gamerule doMobSpawning false");
+		server.runCommand("effect give @a minecraft:resistance infinite 255 true");
+		server.runCommand("effect give @a minecraft:saturation infinite 255 true");
+		base = server.computeOnServer(s -> player(s).blockPosition());
+		clearArena();
+		server.runOnServer(s -> player(s).setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(ModItems.SERVICE_WEAPON)));
+	}
+
+	/** Flat stone floor, empty air above, no mobs, player back at the centre. */
+	private void clearArena() {
+		server.runCommand("kill @e[type=!minecraft:player]");
+		server.runCommand(String.format("fill %d %d %d %d %d %d minecraft:stone",
+				base.getX() - 14, base.getY() - 1, base.getZ() - 14, base.getX() + 14, base.getY() - 1, base.getZ() + 14));
+		server.runCommand(String.format("fill %d %d %d %d %d %d minecraft:air",
+				base.getX() - 14, base.getY(), base.getZ() - 14, base.getX() + 14, base.getY() + 15, base.getZ() + 14));
+		server.runOnServer(s -> player(s).teleportTo(base.getX() + 0.5, base.getY(), base.getZ() + 0.5));
+	}
+
+	private static ServerPlayer player(MinecraftServer s) {
+		return s.getPlayerList().getPlayers().getFirst();
+	}
+
+	private void refill() {
+		server.runOnServer(s -> {
+			PowerState st = PowerManager.get(player(s));
+			st.energy = PowerConfig.MAX_ENERGY;
+			st.ammo = PowerConfig.MAX_AMMO;
+			st.overheated = false;
+		});
+	}
+
+	private void setForm(ClientGameTestContext ctx, WeaponForm form) {
+		server.runOnServer(s -> player(s).getMainHandItem().set(ModComponents.WEAPON_FORM, form));
+		ctx.waitTicks(3); // let the stack change reach the client
+	}
+
+	/** A plain 20-HP, 2-armor zombie that stands still (no random gear, never a baby). */
+	private void spawnZombie(Vec3 pos) {
+		server.runOnServer(s -> {
+			ServerLevel level = player(s).level();
+			Zombie zombie = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
+			zombie.snapTo(pos.x, pos.y, pos.z, 180f, 0f);
+			zombie.setNoAi(true);
+			zombie.setPersistenceRequired();
+			level.addFreshEntity(zombie);
+		});
+	}
+
+	private List<Zombie> zombiesNear(MinecraftServer s, Vec3 around, double radius) {
+		return player(s).level().getEntitiesOfClass(Zombie.class, new AABB(around, around).inflate(radius),
+				z -> z.isAlive() && !(z instanceof Husk));
+	}
+
+	private Vec3 floorPos(int dx, int dz) {
+		return Vec3.atBottomCenterOf(base.offset(dx, 0, dz));
+	}
+
+	private static void check(boolean condition, String message) {
+		if (!condition) throw new AssertionError("[jessemod] " + message);
+	}
+
+	private float ammo() {
+		return server.computeOnServer(s -> PowerManager.get(player(s)).ammo);
+	}
+
+	// ---- Service Weapon: left-click fires, right-click aims --------------------
+
+	private void testFiringAndAiming(ClientGameTestContext ctx) {
+		ctx.getInput().lookAt(180f, 0f);
+		ctx.waitTicks(2);
+
+		// Switch form keybind: Grip -> Shatter.
+		ctx.getInput().pressKey(ModKeyMappings.SWITCH_FORM);
+		ctx.waitTicks(3);
+		WeaponForm form = server.computeOnServer(s -> ServiceWeaponItem.getForm(player(s).getMainHandItem()));
+		check(form == WeaponForm.SHATTER, "switch form should go Grip -> Shatter, got " + form);
+
+		// Left-click fires.
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(3);
+		check(Math.abs(ammo() - (PowerConfig.MAX_AMMO - WeaponForm.SHATTER.ammoCost)) < 0.01f,
+				"one left-click in Shatter should cost " + WeaponForm.SHATTER.ammoCost + " ammo, ammo is " + ammo());
+		ctx.takeScreenshot("jessemod_hud_shatter_after_shot"); // 5-segment ring with one emptied
+
+		// Right-click alone aims (uses the item) and does NOT fire.
+		refill();
+		ctx.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+		ctx.waitTicks(5);
+		boolean aiming = ctx.computeOnClient(mc -> mc.player.isUsingItem() && ServiceWeaponItem.isWeapon(mc.player.getUseItem()));
+		check(aiming, "holding right-click should aim the weapon");
+		check(ammo() >= PowerConfig.MAX_AMMO - 0.01f, "aiming alone must not fire");
+		ctx.takeScreenshot("jessemod_aiming");
+
+		// Left-click while aiming still fires (vanilla would swallow this click).
+		ctx.waitTicks(16); // Shatter cooldown
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(3);
+		check(ammo() < PowerConfig.MAX_AMMO - 1f, "left-click while aiming should fire, ammo " + ammo());
+		ctx.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+		ctx.waitTicks(2);
+
+		// Spin: hold left-click to fire continuously.
+		setForm(ctx, WeaponForm.SPIN);
+		refill();
+		ctx.getInput().holdMouseFor(GLFW.GLFW_MOUSE_BUTTON_LEFT, 20);
+		ctx.waitTicks(2);
+		check(ammo() < PowerConfig.MAX_AMMO - WeaponForm.SPIN.ammoCost * 5, "holding left-click in Spin should fire repeatedly, ammo " + ammo());
+
+		// Overheat, then regenerate.
+		server.runOnServer(s -> PowerManager.get(player(s)).ammo = 1f);
+		ctx.getInput().holdMouseFor(GLFW.GLFW_MOUSE_BUTTON_LEFT, 4);
+		ctx.waitTicks(2);
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).overheated), "running out of ammo should overheat the weapon");
+		ctx.waitTicks(30);
+		ctx.takeScreenshot("jessemod_hud_overheated"); // red ring refilling, OVERHEATED label
+		ctx.waitTicks(PowerConfig.OVERHEAT_REGEN_DELAY + (int) (PowerConfig.MAX_AMMO / PowerConfig.OVERHEAT_REGEN_PER_TICK) + 10);
+		check(!server.computeOnServer(s -> PowerManager.get(player(s)).overheated) && ammo() >= PowerConfig.MAX_AMMO,
+				"ammo should regenerate to full and clear overheat");
+		ctx.takeScreenshot("jessemod_hud_spin_full"); // 32 separate segments, all lit
+
+		// With the weapon in hand, holding left-click on a block must not mine it.
+		setForm(ctx, WeaponForm.GRIP);
+		BlockPos dirt = base.offset(0, 0, -2);
+		server.runOnServer(s -> player(s).level().setBlockAndUpdate(dirt, Blocks.DIRT.defaultBlockState()));
+		ctx.getInput().lookAt(dirt);
+		ctx.waitTicks(2);
+		ctx.getInput().holdMouseFor(GLFW.GLFW_MOUSE_BUTTON_LEFT, 30); // bare hands break dirt in ~15 ticks
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> player(s).level().getBlockState(dirt).is(Blocks.DIRT)),
+				"left-click with the weapon must shoot, not break blocks");
+		refill();
+	}
+
+	/** Hold Switch Form: wheel opens, the mouse picks a form (camera stays still), release applies it. */
+	private void testFormWheel(ClientGameTestContext ctx) {
+		ctx.getInput().holdKey(ModKeyMappings.SWITCH_FORM);
+		ctx.waitTicks(6);
+		check(ctx.computeOnClient(mc -> ClientFormWheel.isOpen()), "holding Switch Form should open the wheel");
+		float yawBefore = ctx.computeOnClient(mc -> mc.player.getYRot());
+
+		// Pierce sits at 126 degrees (clockwise from +X, screen space): down-left.
+		double rad = Math.toRadians(ClientFormWheel.sectorCenterDeg(WeaponForm.PIERCE));
+		// Vanilla only accumulates mouse motion while the window has focus, and the test window
+		// runs unfocused, so feed the wheel the motion MouseHandlerMixin would deliver.
+		ctx.runOnClient(mc -> ClientFormWheel.onMouseMoved(Math.cos(rad) * 120, Math.sin(rad) * 120));
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> ClientFormWheel.selected()) == WeaponForm.PIERCE,
+				"moving the mouse toward Pierce should select it, selected " + ctx.computeOnClient(mc -> ClientFormWheel.selected()));
+		ctx.takeScreenshot("jessemod_form_wheel");
+		ctx.getInput().releaseKey(ModKeyMappings.SWITCH_FORM);
+		ctx.waitTicks(4);
+		WeaponForm picked = server.computeOnServer(s -> ServiceWeaponItem.getForm(player(s).getMainHandItem()));
+		check(picked == WeaponForm.PIERCE, "releasing the wheel on Pierce should switch to Pierce, got " + picked);
+		float yawAfter = ctx.computeOnClient(mc -> mc.player.getYRot());
+		check(Math.abs(yawAfter - yawBefore) < 0.01f, "the camera must not turn while the wheel is open");
+
+		// Opening and releasing without moving changes nothing.
+		ctx.getInput().holdKey(ModKeyMappings.SWITCH_FORM);
+		ctx.waitTicks(6);
+		ctx.getInput().releaseKey(ModKeyMappings.SWITCH_FORM);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> ServiceWeaponItem.getForm(player(s).getMainHandItem())) == WeaponForm.PIERCE,
+				"releasing the wheel without pointing should keep the current form");
+		setForm(ctx, WeaponForm.GRIP);
+	}
+
+	// ---- Damage requirements ---------------------------------------------------
+
+	private void testFormDamage(ClientGameTestContext ctx) {
+		// Spin has the lowest damage, both per hit and per second.
+		for (WeaponForm f : WeaponForm.values()) {
+			if (f == WeaponForm.SPIN) continue;
+			check(WeaponForm.SPIN.damage < f.damage, "Spin should hit softer than " + f);
+		}
+		float spinDps = WeaponForm.SPIN.damage * 20f / WeaponForm.SPIN.cooldown;
+		float gripDps = WeaponForm.GRIP.damage * 20f / WeaponForm.GRIP.cooldown;
+		check(spinDps < gripDps, "Spin DPS " + spinDps + " should be below Grip DPS " + gripDps);
+
+		// Shatter one-shots a zombie at 3 m.
+		clearArena();
+		refill();
+		Vec3 close = floorPos(0, 3);
+		spawnZombie(close);
+		setForm(ctx, WeaponForm.SHATTER);
+		ctx.getInput().lookAt(base.offset(0, 1, 3));
+		ctx.waitTicks(3);
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> zombiesNear(s, close, 1.5).isEmpty()), "Shatter at 3 m should one-shot a zombie");
+
+		// Pierce one-shots a zombie hiding behind a 1-block-thick wall.
+		clearArena();
+		refill();
+		Vec3 behind = floorPos(0, 6);
+		server.runCommand(String.format("fill %d %d %d %d %d %d minecraft:cobblestone",
+				base.getX() - 2, base.getY(), base.getZ() + 3, base.getX() + 2, base.getY() + 2, base.getZ() + 3));
+		spawnZombie(behind);
+		setForm(ctx, WeaponForm.PIERCE);
+		ctx.getInput().lookAt(base.offset(0, 1, 6));
+		ctx.waitTicks(3);
+		ctx.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(10);
+		ctx.takeScreenshot("jessemod_hud_pierce_charging"); // 3-segment ring + inner charge arc half full
+		ctx.waitTicks(WeaponForm.PIERCE.cooldown + 6 - 10);
+		ctx.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> zombiesNear(s, behind, 1.5).isEmpty()),
+				"Pierce should one-shot a zombie through a 1-block wall");
+
+		// Charge, 1 round: 3-block blast. Kills the target, spares a zombie 5 blocks away.
+		clearArena();
+		refill();
+		Vec3 target = floorPos(0, 9);
+		Vec3 outside = floorPos(5, 9);
+		spawnZombie(target);
+		spawnZombie(outside);
+		setForm(ctx, WeaponForm.CHARGE);
+		ctx.takeScreenshot("jessemod_weapon_charge_model"); // first-person Charge-form texture
+		ctx.getInput().lookAt(base.offset(0, 1, 9));
+		ctx.waitTicks(3);
+		ctx.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(12); // first round loads at 8 ticks, the second at 20
+		ctx.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(30);
+		check(server.computeOnServer(s -> zombiesNear(s, target, 1.0).isEmpty()), "a 1-round Charge shot should kill the target");
+		float outsideHealth = server.computeOnServer(s -> zombiesNear(s, outside, 1.0).getFirst().getHealth());
+		check(outsideHealth == 20f, "a 1-round blast (3 blocks) should not reach a zombie 5 blocks away, its health " + outsideHealth);
+
+		// Charge, 3 rounds: 11-block blasts reach bystanders 3 and 9 blocks away.
+		clearArena();
+		refill();
+		Vec3 bystander = floorPos(3, 9);
+		Vec3 farBystander = floorPos(-9, 9);
+		spawnZombie(target);
+		spawnZombie(bystander);
+		spawnZombie(farBystander);
+		ctx.getInput().lookAt(base.offset(0, 1, 9));
+		ctx.waitTicks(3);
+		ctx.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT); // 40 ticks: enough for all 3 rounds
+		ctx.waitTicks(24);
+		ctx.takeScreenshot("jessemod_hud_charge_two_rounds"); // inner arc: 2 of 3 stages white
+		ctx.waitTicks(16);
+		ctx.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(30);
+		check(server.computeOnServer(s -> zombiesNear(s, target, 1.0).isEmpty()), "a full Charge volley should kill the target");
+		float farHealth = server.computeOnServer(s -> {
+			List<Zombie> left = zombiesNear(s, farBystander, 1.0);
+			return left.isEmpty() ? 0f : left.getFirst().getHealth();
+		});
+		check(farHealth < 20f, "a 3-round volley's 11-block blast should reach a zombie 9 blocks away, its health " + farHealth);
+		// Balance: Pierce holds 2 shots, Charge 3 rounds, and one full Charge volley uses the whole magazine.
+		check(ServiceWeaponItem.shotsPerFullAmmo(WeaponForm.PIERCE) == 2, "Pierce should hold 2 shots");
+		check(ServiceWeaponItem.shotsPerFullAmmo(WeaponForm.CHARGE) == 3, "Charge should hold 3 rounds");
+		// Overheated = the magazine hit exactly zero (it's already refilling by now).
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).overheated),
+				"a fully charged 3-round shot should empty the magazine (overheat), ammo " + ammo());
+		float bystanderHealth = server.computeOnServer(s -> {
+			List<Zombie> left = zombiesNear(s, bystander, 1.0);
+			return left.isEmpty() ? 0f : left.getFirst().getHealth();
+		});
+		check(bystanderHealth < 20f, "the Charge blast radius should reach a mob 3 blocks away, its health " + bystanderHealth);
+
+		setForm(ctx, WeaponForm.GRIP);
+		clearArena();
+	}
+
+	// ---- Launch ---------------------------------------------------------------
+
+	private void testLaunch(ClientGameTestContext ctx) {
+		refill();
+		BlockPos block = base.offset(0, 0, 4);
+		server.runOnServer(s -> player(s).level().setBlockAndUpdate(block, Blocks.COBBLESTONE.defaultBlockState()));
+		ctx.getInput().lookAt(block);
+		ctx.waitTicks(4);
+		BlockPos highlighted = ctx.computeOnClient(mc -> ClientAbilityController.highlightedBlock());
+		check(block.equals(highlighted), "looking at cobblestone should highlight it, highlighted " + highlighted);
+
+		// Grab, then cancel: the block flies home and is placed again; energy refunded.
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> player(s).level().getBlockState(block).isAir()), "Launch should rip the block out");
+		ctx.getInput().lookAt(180f, -10f); // look away so the block has to travel back
+		ctx.waitTicks(5);
+		ctx.getInput().pressKey(ModKeyMappings.CANCEL_LAUNCH);
+		ctx.waitTicks(25);
+		check(server.computeOnServer(s -> player(s).level().getBlockState(block).is(Blocks.COBBLESTONE)),
+				"Cancel Launch should put the block back where it came from");
+		check(heldCount() == 0, "nothing should be held after cancelling");
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).energy) >= PowerConfig.MAX_ENERGY - 1f,
+				"cancelling should refund the Launch energy");
+
+		testLaunchBodies(ctx);
+		testLaunchMultiple(ctx);
+		testLaunchDensity();
+		testLaunchArrows(ctx);
+		testLaunchFromInventory(ctx);
+		clearArena();
+	}
+
+	/** The objects the player holds right now (server side). */
+	private List<LaunchedBlockEntity> heldObjects(MinecraftServer s) {
+		return LaunchAbility.getHeld(player(s), PowerManager.get(player(s)));
+	}
+
+	/** A pick-up-able arrow dropped at {@code pos} (it falls and lies on the floor). */
+	private int spawnArrow(Vec3 pos) {
+		return server.computeOnServer(s -> {
+			ServerLevel level = player(s).level();
+			Arrow arrow = EntityTypes.ARROW.create(level, EntitySpawnReason.COMMAND);
+			arrow.setPos(pos.x, pos.y + 0.3, pos.z);
+			arrow.pickup = AbstractArrow.Pickup.ALLOWED;
+			level.addFreshEntity(arrow);
+			return arrow.getId();
+		});
+	}
+
+	private float zombieHealth(Vec3 at) {
+		return server.computeOnServer(s -> {
+			List<Zombie> z = zombiesNear(s, at, 1.0);
+			return z.isEmpty() ? 0f : z.getFirst().getHealth();
+		});
+	}
+
+	/** Arrows: grabbed before blocks, drop as an item on cancel, and hit the mob behind the target too. */
+	private void testLaunchArrows(ClientGameTestContext ctx) {
+		check(PowerConfig.LAUNCH_ARROW_DAMAGE < PowerConfig.LAUNCH_DENSE_DAMAGE
+						&& PowerConfig.LAUNCH_ARROW_DAMAGE > PowerConfig.LAUNCH_BASE_DAMAGE + PowerConfig.LAUNCH_HARDNESS_DAMAGE_CAP
+						&& PowerConfig.LAUNCH_ARROW_DAMAGE > PowerConfig.LAUNCH_MOB_DAMAGE,
+				"arrows should hit harder than ordinary blocks and bodies, but less than dense objects");
+		clearArena();
+		refill();
+		BlockPos block = base.offset(2, 0, 5);
+		server.runOnServer(s -> player(s).level().setBlockAndUpdate(block, Blocks.COBBLESTONE.defaultBlockState()));
+		int arrowId = spawnArrow(floorPos(0, 3));
+		ctx.getInput().lookAt(block);
+		ctx.waitTicks(15); // let the arrow land
+		check(ctx.computeOnClient(mc -> ClientAbilityController.highlightedArrow() != null
+						&& ClientAbilityController.highlightedArrow().getId() == arrowId),
+				"an arrow nearby should be highlighted instead of the block you look at");
+		check(ctx.computeOnClient(mc -> ClientAbilityController.highlightedBlock() == null),
+				"the block should not be outlined while an arrow takes priority");
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isArrow()), "Launch should pick up the arrow");
+		check(server.computeOnServer(s -> player(s).level().getEntity(arrowId) == null), "the real arrow should be gone once picked up");
+		check(server.computeOnServer(s -> player(s).level().getBlockState(block).is(Blocks.COBBLESTONE)), "the block should be left alone");
+		ctx.takeScreenshot("jessemod_launch_arrow_held");
+		ctx.getInput().pressKey(ModKeyMappings.CANCEL_LAUNCH);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> !player(s).level().getEntitiesOfClass(ItemEntity.class, player(s).getBoundingBox().inflate(6),
+				i -> i.getItem().is(Items.ARROW)).isEmpty()), "a cancelled arrow should drop as an arrow item");
+
+		// Collateral: target 8 blocks ahead, one zombie right behind it, one off to the side.
+		clearArena();
+		refill();
+		Vec3 target = floorPos(0, 8);
+		Vec3 behind = floorPos(0, 10);
+		Vec3 aside = floorPos(4, 10);
+		spawnZombie(target);
+		spawnZombie(behind);
+		spawnZombie(aside);
+		spawnArrow(floorPos(0, 2));
+		ctx.getInput().lookAt(base.offset(0, 1, 8));
+		ctx.waitTicks(15);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(6);
+		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isArrow()),
+				"Launch should grab the arrow even while looking at a mob");
+		int frontId = server.computeOnServer(s -> zombiesNear(s, target, 1.0).getFirst().getId());
+		check(ctx.computeOnClient(mc -> ClientAbilityController.glowTarget() != null && ClientAbilityController.glowTarget().getId() == frontId),
+				"the zombie under the crosshair (not the one behind it) should be the throw target");
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(25);
+		float targetHp = zombieHealth(target);
+		float behindHp = zombieHealth(behind);
+		float asideHp = zombieHealth(aside);
+		check(targetHp < 20f, "the launched arrow should hit its target, health " + targetHp);
+		check(behindHp < 20f, "the arrow should also hit the zombie right behind the target, health " + behindHp);
+		check(behindHp > targetHp, "collateral damage should be less than the direct hit: " + behindHp + " vs " + targetHp);
+		check(asideHp == 20f, "a zombie off to the side should not be hit, health " + asideHp);
+		clearArena();
+	}
+
+	/** Sneak + Launch takes a block from the offhand, then the hotbar right of the weapon, then left of it. */
+	private void testLaunchFromInventory(ClientGameTestContext ctx) {
+		clearArena();
+		refill();
+		// The example from the design: weapon on hotbar 3, food on 4, blocks on 2 and 5 -> hotbar 5.
+		server.runOnServer(s -> {
+			Inventory inv = player(s).getInventory();
+			inv.clearContent();
+			inv.setItem(2, new ItemStack(ModItems.SERVICE_WEAPON));
+			inv.setItem(3, new ItemStack(Items.BREAD, 3));
+			inv.setItem(1, new ItemStack(Items.STONE, 5));
+			inv.setItem(4, new ItemStack(Items.DIRT, 5));
+		});
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[2]);
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> player(s).getInventory().getSelectedSlot() == 2), "hotbar 3 should be selected");
+		check(server.computeOnServer(s -> LaunchAbility.findInventoryBlockSlot(player(s)) == 4),
+				"with blocks on both sides, the nearest one to the right of the weapon (hotbar 5) should be used");
+
+		sneakLaunch(ctx);
+		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isFromInventory()
+				&& heldObjects(s).getFirst().getBlockState().is(Blocks.DIRT)), "Sneak + Launch should hold a dirt block from hotbar 5");
+		check(server.computeOnServer(s -> player(s).getInventory().getItem(4).getCount() == 4), "one dirt should be used up");
+		ctx.getInput().pressKey(ModKeyMappings.CANCEL_LAUNCH);
+		ctx.waitTicks(20);
+		check(heldCount() == 0, "nothing should be held after cancelling");
+		check(server.computeOnServer(s -> player(s).getInventory().countItem(Items.DIRT) == 5),
+				"a cancelled inventory block should come back to the inventory");
+
+		// The offhand comes first.
+		server.runOnServer(s -> player(s).setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.COBBLESTONE, 2)));
+		check(server.computeOnServer(s -> LaunchAbility.findInventoryBlockSlot(player(s)) == Inventory.SLOT_OFFHAND),
+				"a block in the offhand should be used first");
+		// Nothing launchable to the right (just food): the left side is used.
+		server.runOnServer(s -> {
+			player(s).setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+			player(s).getInventory().setItem(4, ItemStack.EMPTY);
+		});
+		check(server.computeOnServer(s -> LaunchAbility.findInventoryBlockSlot(player(s)) == 1),
+				"with no blocks to the right of the weapon, the nearest one to the left (hotbar 2) should be used");
+		// Non-block items and blocks outside the hotbar are never used.
+		server.runOnServer(s -> {
+			Inventory inv = player(s).getInventory();
+			inv.setItem(1, ItemStack.EMPTY);
+			inv.setItem(5, new ItemStack(Items.ARROW, 4));
+			inv.setItem(20, new ItemStack(Items.STONE, 5)); // main inventory, not the hotbar
+		});
+		check(server.computeOnServer(s -> LaunchAbility.findInventoryBlockSlot(player(s)) == -1), "no hotbar blocks: nothing to pick");
+		refill();
+		sneakLaunch(ctx);
+		check(heldCount() == 0, "Sneak + Launch with no hotbar blocks should fail");
+		check(energy() >= PowerConfig.MAX_ENERGY - 0.01f, "a failed pick should cost no energy");
+
+		// Dense blocks from the inventory hit hard and also hit the zombie behind the target.
+		clearArena();
+		refill();
+		Vec3 target = floorPos(0, 8);
+		Vec3 behind = floorPos(0, 10);
+		spawnZombie(target);
+		spawnZombie(behind);
+		server.runOnServer(s -> player(s).setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.OBSIDIAN, 1)));
+		ctx.getInput().lookAt(base.offset(0, 1, 8));
+		ctx.waitTicks(3);
+		sneakLaunch(ctx);
+		check(server.computeOnServer(s -> player(s).getOffhandItem().isEmpty()), "the offhand obsidian should be used up");
+		ctx.waitTicks(4);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(25);
+		check(zombieHealth(target) < 20f, "the obsidian should hit its target, health " + zombieHealth(target));
+		check(zombieHealth(behind) < 20f, "dense blocks should also hit the zombie behind the target, health " + zombieHealth(behind));
+
+		// Put things back the way the other tests expect.
+		server.runOnServer(s -> {
+			player(s).getInventory().clearContent();
+			player(s).getInventory().setItem(0, new ItemStack(ModItems.SERVICE_WEAPON));
+		});
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[0]);
+		ctx.waitTicks(3);
+		clearArena();
+	}
+
+	private void sneakLaunch(ClientGameTestContext ctx) {
+		ctx.getInput().holdKey(options -> options.keyShift);
+		ctx.waitTicks(2);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		ctx.getInput().releaseKey(options -> options.keyShift);
+		ctx.waitTicks(2);
+	}
+
+	private int heldCount() {
+		return server.computeOnServer(s -> PowerManager.get(player(s)).heldIds.size());
+	}
+
+	/** A mob at <=25% health can be picked up: it dies, its body is held; cancelling makes it vanish. */
+	private void testLaunchBodies(ClientGameTestContext ctx) {
+		clearArena();
+		refill();
+		Vec3 healthyPos = floorPos(-3, 6);
+		Vec3 weakPos = floorPos(3, 6);
+		spawnZombie(healthyPos);
+		spawnZombie(weakPos);
+		ctx.waitTicks(3);
+		server.runOnServer(s -> zombiesNear(s, weakPos, 1.0).getFirst().setHealth(4f)); // 20% health
+
+		ctx.getInput().lookAt(base.offset(-3, 1, 6));
+		ctx.waitTicks(4);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.highlightedMob() == null),
+				"a full-health zombie must not be pickable");
+
+		ctx.getInput().lookAt(base.offset(3, 1, 6));
+		ctx.waitTicks(4);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.highlightedMob() instanceof Zombie),
+				"a zombie at 20% health should be highlighted for pickup");
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> zombiesNear(s, weakPos, 2.0).isEmpty()), "picking up a mob kills it");
+		check(heldCount() == 1, "its body should now be held, held " + heldCount());
+		ctx.takeScreenshot("jessemod_launch_body");
+
+		ctx.getInput().pressKey(ModKeyMappings.CANCEL_LAUNCH);
+		ctx.waitTicks(10);
+		check(heldCount() == 0, "cancel should drop the body");
+		check(server.computeOnServer(s -> player(s).level().getEntitiesOfClass(LaunchedBlockEntity.class,
+						new AABB(base).inflate(20)).isEmpty()),
+				"a cancelled body disappears");
+		check(server.computeOnServer(s -> zombiesNear(s, weakPos, 2.0).isEmpty()), "a cancelled body stays dead");
+	}
+
+	/** Hold three objects (Launch, then right-click twice) and throw them all at once. */
+	private void testLaunchMultiple(ClientGameTestContext ctx) {
+		// --- three objects, three targets: one each ---
+		clearArena();
+		refill();
+		BlockPos left = base.offset(-2, 0, 3);
+		BlockPos right = base.offset(2, 0, 3);
+		server.runOnServer(s -> {
+			player(s).level().setBlockAndUpdate(left, Blocks.COBBLESTONE.defaultBlockState());
+			player(s).level().setBlockAndUpdate(right, Blocks.COBBLESTONE.defaultBlockState());
+		});
+		Vec3 weakPos = floorPos(0, 5);
+		spawnZombie(weakPos);
+		ctx.waitTicks(3);
+		server.runOnServer(s -> zombiesNear(s, weakPos, 1.0).getFirst().setHealth(4f));
+
+		ctx.getInput().lookAt(left);
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(3);
+		ctx.getInput().lookAt(right);
+		ctx.waitTicks(3);
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+		ctx.waitTicks(3);
+		ctx.getInput().lookAt(base.offset(0, 1, 5));
+		ctx.waitTicks(3);
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+		ctx.waitTicks(4);
+		check(heldCount() == 3, "Launch + two right-clicks should hold 3 objects (2 blocks + 1 body), held " + heldCount());
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).energy) <= PowerConfig.MAX_ENERGY - 3 * PowerConfig.LAUNCH_COST + 2f,
+				"each object costs Launch energy");
+
+		Vec3[] huskSpots = {floorPos(-2, 12), floorPos(0, 12), floorPos(2, 12)};
+		for (Vec3 p : huskSpots) {
+			server.runCommand(String.format("summon minecraft:husk %.1f %.1f %.1f {NoAI:1b,PersistenceRequired:1b}", p.x, p.y, p.z));
+		}
+		ctx.waitTicks(3);
+		ctx.getInput().lookAt(base.offset(0, 1, 12));
+		ctx.waitTicks(4);
+		int glowing = ctx.computeOnClient(mc -> ClientAbilityController.glowTargets().size());
+		check(glowing == 3, "three husks in view should all be marked as targets, got " + glowing);
+		ctx.takeScreenshot("jessemod_launch_three_targets");
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(25);
+		for (Vec3 p : huskSpots) {
+			float health = server.computeOnServer(s -> {
+				List<Husk> found = player(s).level().getEntitiesOfClass(Husk.class, new AABB(p, p).inflate(1.5));
+				return found.isEmpty() ? 0f : found.getFirst().getHealth();
+			});
+			check(health < 20f, "each husk should take one object, one at " + p + " has " + health);
+		}
+
+		// --- three objects, one target: all on it ---
+		clearArena();
+		refill();
+		BlockPos[] blocks = {base.offset(-2, 0, 3), base.offset(0, 0, 3), base.offset(2, 0, 3)};
+		server.runOnServer(s -> {
+			for (BlockPos b : blocks) player(s).level().setBlockAndUpdate(b, Blocks.COBBLESTONE.defaultBlockState());
+		});
+		for (int i = 0; i < blocks.length; i++) {
+			ctx.getInput().lookAt(blocks[i]);
+			ctx.waitTicks(3);
+			if (i == 0) ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+			else ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+			ctx.waitTicks(3);
+		}
+		check(heldCount() == 3, "should hold 3 blocks, held " + heldCount());
+		Vec3 lone = floorPos(0, 12);
+		spawnZombie(lone);
+		ctx.waitTicks(3);
+		ctx.getInput().lookAt(base.offset(0, 1, 12));
+		ctx.waitTicks(4);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(25);
+		check(server.computeOnServer(s -> zombiesNear(s, lone, 2.0).isEmpty()),
+				"three cobblestone blocks into one zombie (3 x 11 damage) should kill it");
+	}
+
+	/** Dense blocks/mobs (tags) hit harder; obsidian can now be launched. */
+	private void testLaunchDensity() {
+		BlockPos spot = base.offset(5, 0, -5);
+		server.runOnServer(s -> player(s).level().setBlockAndUpdate(spot, Blocks.OBSIDIAN.defaultBlockState()));
+		boolean ok = server.computeOnServer(s -> {
+			ServerLevel level = player(s).level();
+			float obsidian = LaunchDamage.forBlock(level, spot, Blocks.OBSIDIAN.defaultBlockState());
+			float anvil = LaunchDamage.forBlock(level, spot, Blocks.ANVIL.defaultBlockState());
+			float dirt = LaunchDamage.forBlock(level, spot, Blocks.DIRT.defaultBlockState());
+			float stone = LaunchDamage.forBlock(level, spot, Blocks.STONE.defaultBlockState());
+			float golem = LaunchDamage.forMob(EntityTypes.IRON_GOLEM);
+			float ravager = LaunchDamage.forMob(EntityTypes.RAVAGER);
+			float zombie = LaunchDamage.forMob(EntityTypes.ZOMBIE);
+			return obsidian > stone && anvil > stone && stone > dirt && golem > zombie && ravager > zombie
+					&& LaunchAbility.isLaunchable(level, spot, level.getBlockState(spot));
+		});
+		check(ok, "dense blocks/mobs (obsidian, anvil, iron golem, ravager) should out-damage normal ones, and obsidian should be launchable");
+	}
+
+	private static List<Husk> husks(MinecraftServer s, Vec3 around) {
+		return player(s).level().getEntitiesOfClass(Husk.class, new AABB(around, around).inflate(3));
+	}
+
+	// ---- Seize ----------------------------------------------------------------
+
+	private void testSeize(ClientGameTestContext ctx) {
+		refill();
+		Vec3 pos = floorPos(3, 5);
+		server.runCommand(String.format("summon minecraft:husk %.1f %.1f %.1f {PersistenceRequired:1b}", pos.x, pos.y, pos.z));
+		ctx.waitTicks(3);
+
+		ctx.getInput().lookAt(BlockPos.containing(pos).above());
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.seizeCandidate() == null), "a full-health husk should not be seizable");
+
+		server.runOnServer(s -> seizable(s, pos).setHealth(3f));
+		ctx.getInput().lookAt(BlockPos.containing(server.computeOnServer(s -> seizable(s, pos).position())).above());
+		ctx.waitTicks(4);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.seizeCandidate() != null),
+				"a weakened husk under the crosshair should show the Seize prompt");
+
+		ctx.getInput().pressKey(ModKeyMappings.SEIZE);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> {
+			UUID owner = seizable(s, pos).getAttached(ModAttachments.SEIZED_BY);
+			return player(s).getUUID().equals(owner);
+		}), "Seize should bind the husk to the player");
+		ctx.waitTicks(40);
+		check(!server.computeOnServer(s -> seizable(s, pos).getTarget() == player(s)), "a seized husk must never target its owner");
+
+		// Seized mobs glow blue for the client.
+		int huskId = server.computeOnServer(s -> seizable(s, pos).getId());
+		check(ctx.computeOnClient(mc -> {
+			var husk = mc.level.getEntity(huskId);
+			return husk != null && mc.shouldEntityAppearGlowing(husk) && husk.getTeamColor() == PowerConfig.SEIZED_GLOW_COLOR;
+		}), "a seized husk should glow blue on the client");
+		ctx.takeScreenshot("jessemod_seized_glow");
+
+		// Out-of-combat fade: sped up for the test (20%/s, 2 s combat timeout).
+		ctx.runOnClient(mc -> {
+			PowerConfig.SEIZE_DECAY_PER_SECOND = 0.2f;
+			PowerConfig.SEIZE_COMBAT_TIMEOUT_TICKS = 40;
+		});
+		// Just got hit by a (now gone) zombie: in combat, so no fading yet.
+		spawnZombie(floorPos(5, 5));
+		server.runOnServer(s -> {
+			Zombie attacker = zombiesNear(s, floorPos(5, 5), 1.0).getFirst();
+			Husk husk = seizable(s, pos);
+			husk.setHealth(husk.getMaxHealth()); // it has been fading slowly (default rate) since the seize
+			husk.setLastHurtByMob(attacker);
+			attacker.discard();
+		});
+		ctx.waitTicks(25);
+		float inCombat = server.computeOnServer(s -> seizable(s, pos).getHealth());
+		check(inCombat == 20f, "a seized mob in combat should not fade, its health " + inCombat);
+		ctx.waitTicks(60); // timeout over, then two 1-second fade steps (4 HP each)
+		float fading = server.computeOnServer(s -> seizable(s, pos).getHealth());
+		check(fading < 20f, "out of combat, a seized mob should lose health, its health " + fading);
+		ctx.waitTicks(120); // 20%/s: dead within 5 s
+		check(server.computeOnServer(s -> player(s).level().getEntitiesOfClass(Husk.class, new AABB(pos, pos).inflate(12),
+				h -> !h.isNoAi() && h.isAlive()).isEmpty()), "a seized mob left out of combat should fade until it dies");
+		ctx.runOnClient(mc -> JesseModConfig.local.apply());
+		clearArena();
+	}
+
+	/** The AI-enabled husk near a spot (the Launch test's husk is NoAI). */
+	private static Husk seizable(MinecraftServer s, Vec3 around) {
+		return player(s).level().getEntitiesOfClass(Husk.class, new AABB(around, around).inflate(8), h -> !h.isNoAi()).getFirst();
+	}
+
+	// ---- Evade ----------------------------------------------------------------
+
+	private void testEvade(ClientGameTestContext ctx) {
+		refill();
+		ctx.getInput().lookAt(180f, 0f); // face north
+		ctx.waitTicks(5);
+		Vec3 before = server.computeOnServer(s -> player(s).position());
+		ctx.getInput().pressKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(10);
+		Vec3 after = server.computeOnServer(s -> player(s).position());
+		double moved = Math.hypot(after.x - before.x, after.z - before.z);
+		check(moved > 8.5 && moved < 11.5, "Evade with no movement keys should dash ~10 blocks forward, moved " + moved);
+		check(after.z < before.z, "facing north, the dash should go north (-Z)");
+
+		// Config: changing a value and applying it takes effect; defaults stay untouched.
+		ctx.runOnClient(mc -> {
+			JesseModConfig shorter = JesseModConfig.local.copy();
+			shorter.evadeDistance = 5.0;
+			shorter.apply();
+		});
+		ctx.waitTicks(20); // evade cooldown
+		refill();
+		Vec3 b2 = server.computeOnServer(s -> player(s).position());
+		ctx.getInput().pressKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(10);
+		Vec3 a2 = server.computeOnServer(s -> player(s).position());
+		double moved2 = Math.hypot(a2.x - b2.x, a2.z - b2.z);
+		ctx.runOnClient(mc -> JesseModConfig.local.apply());
+		check(moved2 > 4.0 && moved2 < 6.5, "with evadeDistance = 5 in the config, the dash should be ~5 blocks, moved " + moved2);
+		check(JesseModConfig.defaults().evadeDistance == 10.0, "config defaults must not change when values are applied");
+
+		// Parry = Sneak + Evade: no dash; half an Evade's energy up front, the other half only when it blocks.
+		ctx.waitTicks(20); // evade cooldown
+		clearArena();
+		refill();
+		float half = PowerConfig.EVADE_COST * 0.5f;
+		ctx.getInput().lookAt(180f, 0f);
+		ctx.waitTicks(3);
+		Vec3 b3 = server.computeOnServer(s -> player(s).position());
+		parry(ctx);
+		Vec3 a3 = server.computeOnServer(s -> player(s).position());
+		check(Math.hypot(a3.x - b3.x, a3.z - b3.z) < 0.5, "Sneak + Evade should parry, not dash");
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).parryTicks > 0), "Sneak + Evade should start a parry");
+		check(Math.abs(energy() - (PowerConfig.MAX_ENERGY - half)) < 0.01f, "starting a parry should cost half an Evade, energy " + energy());
+		spawnZombie(a3.add(0, 0, -1.5));
+		int arrowId = server.computeOnServer(s -> {
+			ServerPlayer p = player(s);
+			ServerLevel level = p.level();
+			Zombie zombie = zombiesNear(s, a3, 3.0).getFirst();
+			boolean hurt = p.hurtServer(level, level.damageSources().mobAttack(zombie), 4f);
+			check(!hurt, "a parry should block a melee hit");
+			check(zombie.getDeltaMovement().horizontalDistance() > 0.1, "a parried attacker should be knocked back");
+			zombie.discard();
+			Arrow arrow = EntityTypes.ARROW.create(level, EntitySpawnReason.COMMAND);
+			arrow.setPos(p.getX(), p.getY() + 1.0, p.getZ() - 3.0);
+			arrow.setDeltaMovement(0, 0, 1.5); // straight at the player from the north
+			level.addFreshEntity(arrow);
+			return arrow.getId();
+		});
+		check(Math.abs(energy() - (PowerConfig.MAX_ENERGY - 2 * half)) < 0.01f,
+				"a successful parry should cost a full Evade in total, energy " + energy());
+		ctx.waitTicks(4);
+		double arrowVz = server.computeOnServer(s -> {
+			var arrow = player(s).level().getEntity(arrowId);
+			return arrow == null ? 0.0 : arrow.getDeltaMovement().z;
+		});
+		// Full speed: vanilla's own bounce (when a hit is merely cancelled) is only ~0.15 blocks/tick.
+		check(arrowVz < -1.0, "a parried arrow should fly straight back north at full speed, its z velocity " + arrowVz);
+		check(Math.abs(energy() - (PowerConfig.MAX_ENERGY - 2 * half)) < 0.01f,
+				"blocking twice in one parry should not charge again, energy " + energy());
+		ctx.waitTicks(10);
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).parryTicks == 0), "the parry window should end");
+		server.runCommand("kill @e[type=minecraft:arrow]");
+
+		// A parry that blocks nothing costs only the first half.
+		ctx.waitTicks(10);
+		refill();
+		parry(ctx);
+		ctx.waitTicks(PowerConfig.PARRY_WINDOW_TICKS + 2); // regen hasn't restarted yet (1.5 s delay)
+		check(Math.abs(energy() - (PowerConfig.MAX_ENERGY - half)) < 0.01f, "a missed parry should cost half an Evade, energy " + energy());
+
+		// Looking down without Sneak is a normal dash now.
+		ctx.waitTicks(20);
+		clearArena();
+		refill();
+		ctx.getInput().lookAt(180f, 80f);
+		ctx.waitTicks(3);
+		Vec3 b4 = server.computeOnServer(s -> player(s).position());
+		ctx.getInput().pressKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(10);
+		Vec3 a4 = server.computeOnServer(s -> player(s).position());
+		check(Math.hypot(a4.x - b4.x, a4.z - b4.z) > 5.0, "Evade without Sneak should dash, even looking down");
+		ctx.getInput().lookAt(180f, 0f);
+		clearArena();
+	}
+
+	private void parry(ClientGameTestContext ctx) {
+		ctx.getInput().holdKey(options -> options.keyShift);
+		ctx.waitTicks(2);
+		ctx.getInput().pressKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(2);
+		ctx.getInput().releaseKey(options -> options.keyShift);
+	}
+
+	private float energy() {
+		return server.computeOnServer(s -> PowerManager.get(player(s)).energy);
+	}
+
+	// ---- Shield ---------------------------------------------------------------
+
+	private float shieldLeft() {
+		return server.computeOnServer(s -> ShieldAbility.durability(player(s)));
+	}
+
+	private float clientShieldLeft(ClientGameTestContext ctx) {
+		return ctx.computeOnClient(mc -> ShieldAbility.durability(mc.player));
+	}
+
+	private static boolean near(float a, float b) {
+		return Math.abs(a - b) < 0.01f;
+	}
+
+	/** Set energy and hold its regeneration, so energy checks are exact. */
+	private void setEnergy(float energy) {
+		server.runOnServer(s -> {
+			PowerState st = PowerManager.get(player(s));
+			st.energy = energy;
+			st.energyRegenDelay = 400;
+		});
+	}
+
+	private boolean serverUsingItem() {
+		return server.computeOnServer(s -> player(s).isUsingItem());
+	}
+
+	/**
+	 * Shield: absorbs hits (with vanilla's hurt cooldown), shows on the XP bar, blocks item use and
+	 * the weapon, refunds the durability left when lowered, and breaks without letting damage through.
+	 */
+	private void testShield(ClientGameTestContext ctx) {
+		clearArena();
+		refill();
+		setForm(ctx, WeaponForm.GRIP); // fires on press, so a blocked shot is easy to see
+		ctx.getInput().lookAt(180f, 0f);
+		// Real damage for this test: without Resistance, any damage that got through would show on health.
+		server.runCommand("effect clear @a minecraft:resistance");
+		server.runOnServer(s -> {
+			player(s).setHealth(player(s).getMaxHealth());
+			player(s).invulnerableTime = 0;
+		});
+		setEnergy(PowerConfig.MAX_ENERGY);
+		ctx.waitTicks(2);
+
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
+		ctx.waitTicks(3);
+		check(near(shieldLeft(), PowerConfig.SHIELD_DURABILITY), "the Shield key should raise a full shield, durability " + shieldLeft());
+		check(near(energy(), PowerConfig.MAX_ENERGY - PowerConfig.SHIELD_COST), "raising the shield should cost " + PowerConfig.SHIELD_COST + " energy, energy " + energy());
+		check(near(clientShieldLeft(ctx), PowerConfig.SHIELD_DURABILITY), "the client should see the shield, saw " + clientShieldLeft(ctx));
+
+		// Hits land on the shield, not the player, and vanilla's hurt cooldown still applies.
+		float[] hits = server.computeOnServer(s -> {
+			ServerPlayer p = player(s);
+			ServerLevel level = p.level();
+			float hp = p.getHealth();
+			boolean hurt = p.hurtServer(level, level.damageSources().generic(), 5f);
+			float first = ShieldAbility.durability(p);
+			p.hurtServer(level, level.damageSources().generic(), 3f); // weaker, inside the cooldown: ignored
+			float weak = ShieldAbility.durability(p);
+			p.hurtServer(level, level.damageSources().generic(), 8f); // stronger: only the extra 3 counts
+			float strong = ShieldAbility.durability(p);
+			return new float[] {hurt ? 1f : 0f, hp - p.getHealth(), first, weak, strong};
+		});
+		check(hits[0] == 0f && hits[1] == 0f, "a hit on the shield should not hurt the player (lost " + hits[1] + " health)");
+		check(near(hits[2], 35f), "a 5-damage hit should leave 35 durability, left " + hits[2]);
+		check(near(hits[3], 35f), "a weaker hit inside the hurt cooldown should be ignored, left " + hits[3]);
+		check(near(hits[4], 32f), "a stronger hit inside the cooldown should only take the difference, left " + hits[4]);
+		ctx.waitTicks(3);
+		check(near(clientShieldLeft(ctx), 32f), "the client should see the durability drop, saw " + clientShieldLeft(ctx));
+		ctx.takeScreenshot("jessemod_shield_hud"); // durability on the XP bar, 32 in place of the level
+		ctx.runOnClient(mc -> mc.options.setCameraType(CameraType.THIRD_PERSON_FRONT));
+		ctx.waitTicks(3);
+		ctx.takeScreenshot("jessemod_shield_bubble");
+		ctx.runOnClient(mc -> mc.options.setCameraType(CameraType.FIRST_PERSON));
+		ctx.waitTicks(2);
+
+		// No item use: right-click neither aims the weapon nor throws the offhand snowballs.
+		server.runOnServer(s -> player(s).setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.SNOWBALL, 4)));
+		ctx.waitTicks(2);
+		ctx.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+		ctx.waitTicks(8);
+		check(!serverUsingItem(), "right-click under the shield should not aim the weapon");
+		check(ctx.computeOnClient(mc -> !mc.player.isUsingItem()), "the client should not be using an item under the shield either");
+		ctx.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+		ctx.waitTicks(2);
+		check(server.computeOnServer(s -> player(s).getOffhandItem().getCount() == 4), "right-click under the shield should not throw a snowball");
+		// ...and the weapon doesn't fire.
+		server.runOnServer(s -> PowerManager.get(player(s)).ammo = PowerConfig.MAX_AMMO);
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(3);
+		check(ammo() >= PowerConfig.MAX_AMMO - 0.01f, "the weapon should not fire under the shield, ammo " + ammo());
+
+		// No Launch, Seize or melee either: a launchable block, and a weakened (seizable) zombie right in front.
+		BlockPos rock = base.offset(2, 0, -3);
+		Vec3 zombieAt = floorPos(0, -2);
+		server.runOnServer(s -> player(s).level().setBlockAndUpdate(rock, Blocks.COBBLESTONE.defaultBlockState()));
+		spawnZombie(zombieAt);
+		server.runOnServer(s -> zombiesNear(s, zombieAt, 1.0).getFirst().setHealth(4f));
+		ctx.getInput().lookAt(rock);
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.highlightedBlock() == null), "nothing should be outlined for Launch under the shield");
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		check(heldCount() == 0, "Launch should pick nothing up under the shield");
+		check(server.computeOnServer(s -> player(s).level().getBlockState(rock).is(Blocks.COBBLESTONE)), "the block should stay put");
+		ctx.getInput().lookAt(base.offset(0, 1, -2));
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.seizeCandidate() == null), "no Seize prompt under the shield");
+		ctx.getInput().pressKey(ModKeyMappings.SEIZE);
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> zombiesNear(s, zombieAt, 1.0).getFirst().getAttached(ModAttachments.SEIZED_BY) == null),
+				"Seize should do nothing under the shield");
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[1]); // empty hand
+		ctx.waitTicks(3);
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(3);
+		check(near(zombieHealth(zombieAt), 4f), "a punch under the shield should do nothing, zombie health " + zombieHealth(zombieAt));
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[0]);
+		ctx.waitTicks(3);
+
+		// Lowering it refunds the share of the cost the durability left is worth: 30 * 32/40 = 24.
+		setEnergy(50f);
+		float left = shieldLeft();
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
+		ctx.waitTicks(3);
+		check(shieldLeft() == 0f, "pressing Shield again should lower it");
+		float refunded = 50f + PowerConfig.SHIELD_COST * left / PowerConfig.SHIELD_DURABILITY;
+		check(near(energy(), refunded), "lowering the shield should refund to " + refunded + ", energy " + energy());
+		check(clientShieldLeft(ctx) == 0f, "the client should see the shield gone");
+		// Items work again.
+		ctx.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+		ctx.waitTicks(5);
+		check(serverUsingItem(), "with the shield down, right-click should aim again");
+		ctx.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+		ctx.waitTicks(2);
+		// ...Seize is offered again, and punches land.
+		ctx.getInput().lookAt(base.offset(0, 1, -2));
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.seizeCandidate() != null), "with the shield down, the weakened zombie should be seizable again");
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[1]);
+		ctx.waitTicks(3);
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(3);
+		check(zombieHealth(zombieAt) < 4f, "with the shield down, a punch should land, zombie health " + zombieHealth(zombieAt));
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[0]);
+		ctx.waitTicks(3);
+
+		// Objects you already hold stay up under the shield, but are only thrown once it drops.
+		clearArena();
+		setEnergy(PowerConfig.MAX_ENERGY);
+		BlockPos held = base.offset(0, 0, -3);
+		server.runOnServer(s -> player(s).level().setBlockAndUpdate(held, Blocks.COBBLESTONE.defaultBlockState()));
+		ctx.getInput().lookAt(held);
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		check(heldCount() == 1, "Launch should grab the block before the shield goes up");
+		spawnZombie(floorPos(0, -8));
+		ctx.getInput().lookAt(base.offset(0, 1, -8));
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> !ClientAbilityController.glowTargets().isEmpty()), "the zombie ahead should glow as a throw target");
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
+		ctx.waitTicks(3);
+		check(shieldLeft() > 0f, "the shield should go up while holding a block");
+		check(ctx.computeOnClient(mc -> ClientAbilityController.glowTargets().isEmpty()), "no throw targets glow under the shield");
+		ctx.takeScreenshot("jessemod_shield_holding_block"); // the "lower your shield to launch" prompt
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		check(heldCount() == 1, "the held block should stay up, not be thrown, under the shield");
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		check(heldCount() == 0, "with the shield down, Launch should throw the held block");
+		ctx.waitTicks(20);
+		check(zombieHealth(floorPos(0, -8)) < 20f, "the thrown block should hit the zombie it was aimed at");
+		clearArena();
+
+		// A hit bigger than what's left breaks it, and none of the hit carries over. No refund.
+		setEnergy(PowerConfig.MAX_ENERGY);
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
+		ctx.waitTicks(3);
+		check(near(shieldLeft(), PowerConfig.SHIELD_DURABILITY), "the shield should be back up");
+		float[] brk = server.computeOnServer(s -> {
+			ServerPlayer p = player(s);
+			ServerLevel level = p.level();
+			p.invulnerableTime = 0;
+			p.hurtServer(level, level.damageSources().generic(), PowerConfig.SHIELD_DURABILITY - 2f);
+			float two = ShieldAbility.durability(p);
+			p.invulnerableTime = 0;
+			float hp = p.getHealth();
+			p.hurtServer(level, level.damageSources().generic(), 5f);
+			float broken = ShieldAbility.durability(p);
+			float lost = hp - p.getHealth();
+			p.invulnerableTime = 0;
+			p.hurtServer(level, level.damageSources().generic(), 2f);
+			float lostAfter = hp - p.getHealth();
+			return new float[] {two, broken, lost, lostAfter, PowerManager.get(p).energy};
+		});
+		check(near(brk[0], 2f), "the shield should be down to 2, is " + brk[0]);
+		check(brk[1] == 0f, "a 5-damage hit on 2 durability should break the shield");
+		check(brk[2] == 0f, "none of the breaking hit should reach the player, lost " + brk[2]);
+		check(near(brk[3], 2f), "with the shield broken, hits land again, lost " + brk[3]);
+		check(near(brk[4], PowerConfig.MAX_ENERGY - PowerConfig.SHIELD_COST), "a broken shield refunds nothing, energy " + brk[4]);
+		ctx.waitTicks(3);
+		check(clientShieldLeft(ctx) == 0f, "the client should see the broken shield gone");
+
+		// Not enough energy: nothing happens.
+		setEnergy(PowerConfig.SHIELD_COST - 5f);
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
+		ctx.waitTicks(3);
+		check(shieldLeft() == 0f, "the shield needs " + PowerConfig.SHIELD_COST + " energy");
+		check(near(energy(), PowerConfig.SHIELD_COST - 5f), "a failed shield costs nothing, energy " + energy());
+
+		// Back to how the other tests expect things.
+		server.runCommand("effect give @a minecraft:resistance infinite 255 true");
+		server.runOnServer(s -> {
+			player(s).setHealth(player(s).getMaxHealth());
+			player(s).setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+			PowerManager.get(player(s)).energyRegenDelay = 0;
+		});
+		refill();
+		ctx.waitTicks(2);
+	}
+
+	// ---- Levitate -------------------------------------------------------------
+
+	private LevitationPhase clientPhase(ClientGameTestContext ctx) {
+		return ctx.computeOnClient(mc -> ClientLevitation.phase());
+	}
+
+	private double heightAboveFloor() {
+		return server.computeOnServer(s -> player(s).getY()) - base.getY();
+	}
+
+	private void doublePressAndHoldJump(ClientGameTestContext ctx, int holdTicks) {
+		ctx.getInput().holdKeyFor(options -> options.keyJump, 2); // a real tap spans ticks
+		ctx.waitTicks(3);
+		ctx.getInput().holdKeyFor(options -> options.keyJump, holdTicks);
+	}
+
+	private void testLevitate(ClientGameTestContext ctx) {
+		clearArena();
+		refill();
+		// Real fall damage is on for this part, to prove levitation prevents it.
+		server.runCommand("effect clear @a minecraft:resistance");
+		ctx.waitTicks(10);
+		float health = server.computeOnServer(s -> player(s).getHealth());
+
+		// 1) Double-press and keep holding: rise, but never past 10 blocks above the start.
+		doublePressAndHoldJump(ctx, 80);
+		double capped = heightAboveFloor();
+		check(clientPhase(ctx) == LevitationPhase.HOVER, "reaching the cap should switch to hovering, phase " + clientPhase(ctx));
+		check(capped > 9.0 && capped < PowerConfig.LEVITATE_MAX_RISE + 1.6,
+				"holding jump should rise up to ~10 blocks and stop, height " + capped);
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).levitation) != LevitationPhase.NONE,
+				"the server should know we're levitating");
+		ctx.takeScreenshot("jessemod_levitating");
+
+		// 2) Hover holds its height, and Evade works mid-air without ending it.
+		ctx.waitTicks(40);
+		check(Math.abs(heightAboveFloor() - capped) < 0.4, "hover should hold height");
+		Vec3 before = server.computeOnServer(s -> player(s).position());
+		ctx.getInput().pressKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(10);
+		Vec3 after = server.computeOnServer(s -> player(s).position());
+		check(Math.hypot(after.x - before.x, after.z - before.z) > 8.5, "Evade should dash ~10 blocks while levitating");
+		check(clientPhase(ctx) == LevitationPhase.HOVER, "Evade should not end the hover");
+
+		// 3) The hover timer runs out (it started when the cap was reached, while jump was still held):
+		//    we start to drift down slowly.
+		int waited = ctx.waitFor(mc -> ClientLevitation.phase() == LevitationPhase.DESCEND, PowerConfig.LEVITATE_HOVER_TICKS + 40);
+		check(clientPhase(ctx) == LevitationPhase.DESCEND, "hover should end after 10 s, phase " + clientPhase(ctx));
+		double h1 = heightAboveFloor();
+		ctx.waitTicks(10);
+		double slowDrop = h1 - heightAboveFloor();
+		check(slowDrop > 0.6 && slowDrop < 2.2, "descent should start as a slow drift (~3 blocks/s), dropped " + slowDrop + " in 10 ticks");
+
+		// Space while descending toggles a normal (faster) fall...
+		ctx.getInput().holdKeyFor(options -> options.keyJump, 2);
+		ctx.waitTicks(1);
+		check(ctx.computeOnClient(mc -> ClientLevitation.isNormalFall()), "Space while descending should switch to a normal fall");
+		double h2 = heightAboveFloor();
+		ctx.waitTicks(6);
+		double fastDrop = h2 - heightAboveFloor();
+		check(fastDrop > slowDrop * 0.6 + 0.5, "a normal fall should be faster than the slow drift, dropped " + fastDrop + " in 6 ticks");
+		// ...and back to slow.
+		ctx.getInput().holdKeyFor(options -> options.keyJump, 2);
+		ctx.waitTicks(1);
+		check(!ctx.computeOnClient(mc -> ClientLevitation.isNormalFall()), "Space again should switch back to a slow fall");
+		check(clientPhase(ctx) == LevitationPhase.DESCEND, "toggling the fall speed must not restart levitation (no infinite flight)");
+		// Finish in a normal fall: landing from it must still do no damage (checked below).
+		ctx.getInput().holdKeyFor(options -> options.keyJump, 2);
+		ctx.waitTicks(1);
+
+		// 4) Land with no fall damage and no energy spent.
+		ctx.waitFor(mc -> mc.player.onGround(), 400);
+		ctx.waitTicks(5);
+		check(clientPhase(ctx) == LevitationPhase.NONE, "landing should end levitation");
+		check(server.computeOnServer(s -> player(s).getHealth()) >= health, "a levitation descent must not cause fall damage");
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).energy) >= PowerConfig.MAX_ENERGY - 0.01f,
+				"levitation should not use energy");
+
+		// 5) Early drop: rise a little, release to hover, press jump to come down now.
+		doublePressAndHoldJump(ctx, 12);
+		ctx.waitTicks(2);
+		check(clientPhase(ctx) == LevitationPhase.HOVER, "releasing jump should hover, phase " + clientPhase(ctx));
+		double hoverHeight = heightAboveFloor();
+		check(hoverHeight > 2.0, "a short hold should still lift us, height " + hoverHeight);
+		ctx.waitTicks(10);
+		ctx.getInput().holdKeyFor(options -> options.keyJump, 2);
+		ctx.waitTicks(2);
+		check(clientPhase(ctx) == LevitationPhase.DESCEND, "pressing jump while hovering should drop early");
+		ctx.waitFor(mc -> mc.player.onGround(), 400);
+		ctx.waitTicks(5);
+		check(server.computeOnServer(s -> player(s).getHealth()) >= health, "dropping early must not cause fall damage");
+
+		server.runCommand("effect give @a minecraft:resistance infinite 255 true");
+	}
+}

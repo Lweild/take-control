@@ -1,0 +1,117 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Fabric mod (mod id `jessemod`) for **Minecraft 26.2** adding paranatural combat powers: a
+shape-shifting Service Weapon (Grip / Shatter / Spin / Pierce / Charge) on regenerating ammo,
+and Launch / Seize / Evade / Levitate / Shield on regenerating energy. Player-facing controls, numbers and
+the "Planned for later" TODO list live in `README.md`; keep them in sync with behaviour changes.
+
+## Commands
+
+Gradle needs **JDK 25** (the system `java` is 24). Prefix every Gradle call:
+
+```bash
+export JAVA_HOME="$HOME/.jdks/temurin-25.0.5.1"
+./gradlew build               # jar -> build/libs/jessemod-1.0.0.jar, then auto-runs deployMod
+./gradlew deployMod           # copy the jar into the Modrinth profile only
+./gradlew runClient           # dev client
+./gradlew runClientGameTest   # automated in-game test (opens a real game window, ~1-2 min)
+```
+
+- **Deploy:** `build` is finalized by `deployMod`, which copies the jar to `deploy_mods_dir` in
+  `gradle.properties` (the user's Modrinth "Fabulously Optimized (1)" profile, also MC 26.2 /
+  Fabric API 0.161). If Minecraft from that profile is running, the jar may be locked and the copy fails.
+- **Tests:** there are no unit tests. `src/gametest/java/.../JesseModClientGameTest.java` is a single
+  Fabric *client gametest* (configured by `fabricApi.configureTests` in `build.gradle`, mod id
+  `jessemod-gametest`). It drives the real game through keybinds/mouse (`TestInput`) and asserts on
+  server state. There's no per-test filter: to focus, temporarily comment out calls in `runTest`.
+  On failure, read the `AssertionError` line and `build/run/clientGameTest/crash-reports/`; screenshots
+  land in `build/run/clientGameTest/screenshots/` (view them to check HUD/visuals).
+- Run long Gradle commands with stdin redirected (`< /dev/null`) so nothing can hang waiting for input.
+
+## Working with the 26.2 API
+
+26.2 is **unobfuscated**: code uses Mojang names directly (no Yarn, no remapping), and many names
+differ from older versions or from memory. Verify signatures with `javap` against the jars in
+`~/.gradle/caches/fabric-loom/minecraftMaven/net/minecraft/minecraft-{common,clientonly}-deobf/26.2/`
+and the Fabric API jars under `~/.gradle/caches/modules-2/files-2.1/net.fabricmc.fabric-api/`.
+Gotchas already hit:
+
+- `Identifier` (not ResourceLocation); entity type constants are in `EntityTypes`, not `EntityType`.
+- HUD: `HudElementRegistry` + `GuiGraphicsExtractor` (`fill`, `text`, colours need full ARGB alpha).
+  There is no `options.hideGui`; the current screen is `mc.gui.screen()`.
+- Rendering is extract-then-submit (`EntityRenderer.extractRenderState` / `submit(..., SubmitNodeCollector, CameraRenderState)`).
+  World highlights use vanilla **Gizmos**: `Gizmos.cuboid(...)` called from `END_CLIENT_TICK` lands in
+  the per-tick gizmo collection and is drawn every frame.
+- Entities never added to a level have no id; set one (`setId`) before handing them to vanilla renderers.
+- Vanilla item cooldowns also block *using* the item, which is why weapon fire rate uses `PowerState.fireCooldown` instead.
+- Entity renderers register via vanilla `EntityRenderers.register` (Fabric's `EntityRendererRegistry` is deprecated).
+
+## Architecture
+
+Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server), `src/client`, `src/gametest`.
+
+**Authority split (the key idea).** Minecraft's client owns local player movement, so:
+- Clients send only *intent* packets (`network/ModPayloads`: Trigger, SwitchForm, LaunchGrab/LaunchThrow/CancelLaunch,
+  Seize, Evade, Levitate phase). The server re-validates range, energy, ammo, line of sight and does all damage/world changes.
+- The server sends one `PowerSync` (ammo, energy, overheated, held count) only when values change.
+- **Evade:** server sets player velocity each tick with `hurtMarked = true` (sends it to the client) until 10 blocks are covered.
+  With Sneak held (the client sends the flag in the `Evade` packet) it is a parry instead: `PowerState.parryTicks` window,
+  hits cancelled via Fabric `ServerLivingEntityEvents.ALLOW_DAMAGE`, projectiles bounced via vanilla's `Entity.deflection`
+  hook (`EntityDeflectionMixin`). Half the cost up front, the other half once on the first block (`parryLanded`).
+- **Shield:** durability lives only in the client-synced `ModAttachments.SHIELD` attachment (absent = down), so the
+  server checks, every client's bubble and the owner's HUD read one value (`ShieldAbility.durability`, both sides).
+  Hits are absorbed in `ALLOW_DAMAGE`, registered *after* the parry; cancelling skips vanilla's hurt cooldown, so
+  `ShieldAbility.allowDamage` re-implements it (`invulnerableTime` / `lastHurt` via `LivingEntityAccessor`).
+  It's a defensive stance: `ShieldAbility.refuseIfShielded` (both sides; shows "Lower your shield first") gates
+  item use (common mixins `ItemStackShieldMixin`; `BlockStateUseItemMixin` turns block+item into an empty-hand
+  interaction so doors still open), Launch grab/throw, Seize, and melee (Fabric `AttackEntityCallback`). The weapon
+  trigger checks `isShielded` on both sides. Already-held Launch objects stay held; Cancel Launch still works.
+  Client: `ShieldClient` swaps Fabric's `INFO_BAR` / `EXPERIENCE_LEVEL` HUD elements; `render/ShieldBubbleRenderer`
+  gathers bubbles in `LevelRenderEvents.END_EXTRACTION` and submits custom geometry in `COLLECT_SUBMITS` with
+  vanilla `RenderTypes.eyes` (emissive, translucent, no depth write; back faces culled, so quads are CCW from outside).
+- **Levitate:** the phase machine (NONE→RISING→HOVER→DESCEND) runs client-side in `ClientLevitation`, which
+  applies the physics; the server mirrors the phase only to cancel fall damage and the anti-fly kick
+  (`ServerGamePacketListenerImplAccessor`). Gravity is zeroed through `LevitationHooks` + `LivingEntityGravityMixin`.
+- **Weapon:** left-click is a trigger (`ClientWeaponController` → `Trigger` packet → `item/WeaponFiring` on the server);
+  right-click is aim (the item's `use`). `client/mixin/MinecraftAttackMixin` grabs attack clicks at the head of
+  `handleKeybinds` (vanilla discards them while an item is in use) and blocks mining/melee; while Launch objects
+  are held it also turns right-click into "add object".
+
+**Service Weapon look:** `assets/jessemod/items/service_weapon.json` is a `minecraft:select` on the
+`jessemod:weapon_form` component (case names = `WeaponForm` serialized ids), one model + 16x16 texture per form
+(`service_weapon_<form>`); `models/item/service_weapon.json` holds the shared hand transforms.
+
+**State.** Per-player server state is `power/PowerState` in a non-persistent data attachment
+(`ModAttachments.POWER_STATE`), ticked by `PowerManager.tickServer`, which calls each ability's `tick`.
+Seized mobs carry a persistent, client-synced `SEIZED_BY` UUID attachment; their AI is rebuilt on entity load.
+Out of combat (vanilla `lastHurtMob`/`lastHurtByMob` timestamps + target) they fade to death (`SeizeAbility.tickVisuals`).
+Client glow (Launch targets orange, seized mobs blue) goes through `ClientAbilityController.glowColor`.
+
+**Launch objects.** `entity/LaunchedBlockEntity` has a synced *kind*: world block, mob body (synced entity-type id;
+the mob is killed on pickup), arrow (same id field, drawn by the arrow's renderer), or inventory block. The server-only
+`returnStack` is what cancel gives back (arrow pickup item / the consumed block item). Arrows and dense objects hit
+mobs behind their target (`hitCollateral`, mobs only). Sneak + Launch picks the hotbar slot via `LaunchAbility.findInventoryBlockSlot`.
+The entity type is `noSave`, so anything it carries must be settled synchronously when its owner leaves:
+`LaunchAbility.settleAll` runs from `PlayerListMixin` (logout, before vanilla saves the player), `SERVER_STOPPING` and
+`AFTER_PLAYER_CHANGE_LEVEL`. Modes HELD / LAUNCHED / RETURNING; it runs the same movement
+code on client and server for lag-free following, and only the server resolves hits. Up to 3 are held (ids in
+`PowerState.heldIds`, one hold slot each); throws pair objects to targets left-to-right on screen.
+`client/render/LaunchedBlockRenderer` draws blocks via `FallingBlockRenderer` and bodies via a client-only dummy of the
+mob drawn by its own vanilla renderer. Damage density comes from the data tags
+`data/jessemod/tags/{block,entity_type}/dense_launchables.json` (`entity/LaunchDamage`).
+
+**Shared logic** used by both the client highlight/prompts and the server checks lives in common code so they
+can't disagree: `LaunchAbility.isLaunchable` / `isPickableMob`, `SeizeAbility.isSeizableType` / `isWeakEnough`,
+`power/Targeting`, `power/Hitscan.canHit`.
+
+**Tuning / config:** defaults are in `power/PowerConfig.java` and the `power/WeaponForm` enum. Player-tunable
+values are the *non-final* `PowerConfig` fields plus `WeaponForm.ammoCost/damage`; `config/JesseModConfig` loads
+`config/jessemod.json` at init and `apply()`s into them (clamping ranges). The server sends its config to each
+joining client (`ConfigSync`), the client restores its own on disconnect. The settings screen is
+`client/config/JesseModConfigScreen` (Cloth Config) behind the `modmenu` entrypoint; both mods are optional
+(`recommends`). When adding a tunable value: make the `PowerConfig` field non-final, add a field + `apply()` line +
+screen entry + lang keys (`config.jessemod.<key>` and `.tooltip`). `JesseModConfig.defaults()` comes from a snapshot
+taken at class load, so never derive defaults from live `PowerConfig` values.
+Deferred features are marked `TODO (later)` in code and listed in `README.md`.

@@ -1,0 +1,15 @@
+{
+	"model": {
+		"type": "minecraft:select",
+		"property": "minecraft:component",
+		"component": "jessemod:weapon_form",
+		"cases": [
+			{ "when": "grip",    "model": { "type": "minecraft:model", "model": "jessemod:item/service_weapon_grip" } },
+			{ "when": "shatter", "model": { "type": "minecraft:model", "model": "jessemod:item/service_weapon_shatter" } },
+			{ "when": "spin",    "model": { "type": "minecraft:model", "model": "jessemod:item/service_weapon_spin" } },
+			{ "when": "pierce",  "model": { "type": "minecraft:model", "model": "jessemod:item/service_weapon_pierce" } },
+			{ "when": "charge",  "model": { "type": "minecraft:model", "model": "jessemod:item/service_weapon_charge" } }
+		],
+		"fallback": { "type": "minecraft:model", "model": "jessemod:item/service_weapon_grip" }
+	}
+}

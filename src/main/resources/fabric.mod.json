@@ -1,0 +1,45 @@
+{
+	"schemaVersion": 1,
+	"id": "jessemod",
+	"version": "${version}",
+	"name": "Jesse Mod",
+	"description": "Paranatural powers: a shape-shifting sidearm with regenerating ammo (Grip, Shatter, Spin, Pierce, Charge) plus Launch, Seize, Levitate and Evade powered by regenerating energy.",
+	"authors": [
+		"Me!"
+	],
+	"contact": {
+		"homepage": "https://fabricmc.net/",
+		"sources": "https://github.com/FabricMC/fabric-example-mod"
+	},
+	"license": "All-Rights-Reserved",
+	"icon": "assets/jessemod/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.jesse.jessemod.JesseMod"
+		],
+		"client": [
+			"com.jesse.jessemod.client.JesseModClient"
+		],
+		"modmenu": [
+			"com.jesse.jessemod.client.config.ModMenuIntegration"
+		]
+	},
+	"mixins": [
+		"jessemod.mixins.json",
+		{
+			"config": "jessemod.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.2",
+		"java": ">=25",
+		"fabric-api": "*"
+	},
+	"recommends": {
+		"modmenu": "*",
+		"cloth-config": "*"
+	}
+}

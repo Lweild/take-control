@@ -1,0 +1,211 @@
+package com.jesse.jessemod.item;
+
+import com.jesse.jessemod.ability.ShieldAbility;
+import com.jesse.jessemod.entity.ChargeRoundEntity;
+import com.jesse.jessemod.power.Hitscan;
+import com.jesse.jessemod.power.PowerConfig;
+import com.jesse.jessemod.power.PowerManager;
+import com.jesse.jessemod.power.PowerState;
+import com.jesse.jessemod.power.Targeting;
+import com.jesse.jessemod.power.WeaponForm;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Server side of the trigger (left mouse button). The client only reports
+ * press/release; this decides what each form does with it:
+ * <ul>
+ *   <li>Grip / Shatter: fire on press, keep firing at the form's rate while held</li>
+ *   <li>Spin: fire every couple of ticks while held</li>
+ *   <li>Pierce / Charge: charge while held, fire on release</li>
+ * </ul>
+ * Aiming (right-click, i.e. "using" the item) tightens the spread.
+ */
+public final class WeaponFiring {
+	private WeaponFiring() {}
+
+	public static void onTrigger(ServerPlayer player, boolean down) {
+		PowerState state = PowerManager.get(player);
+		ItemStack stack = player.getMainHandItem();
+		if (!(stack.getItem() instanceof ServiceWeaponItem) || ShieldAbility.isShielded(player)) {
+			state.triggerHeld = false;
+			return;
+		}
+		WeaponForm form = ServiceWeaponItem.getForm(stack);
+		ServerLevel level = player.level();
+
+		if (down) {
+			if (state.triggerHeld) return;
+			state.triggerHeld = true;
+			state.triggerTicks = 0;
+			state.triggerForm = form;
+			switch (form.mode) {
+				case SEMI -> tryFireSemi(level, player, state, stack, form);
+				case AUTO -> tryFireAuto(level, player, state, form);
+				case CHARGED -> playAt(player, SoundEvents.BEACON_AMBIENT, 0.5f, 1.6f);
+			}
+		} else if (state.triggerHeld) {
+			state.triggerHeld = false;
+			if (form.mode == WeaponForm.FireMode.CHARGED && form == state.triggerForm) {
+				releaseCharged(level, player, state, stack, form, state.triggerTicks);
+			}
+		}
+	}
+
+	public static void tick(ServerPlayer player, PowerState state) {
+		if (state.fireCooldown > 0) state.fireCooldown--;
+		if (!state.triggerHeld) return;
+
+		ItemStack stack = player.getMainHandItem();
+		if (!(stack.getItem() instanceof ServiceWeaponItem) || ServiceWeaponItem.getForm(stack) != state.triggerForm
+				|| !player.isAlive() || ShieldAbility.isShielded(player)) {
+			state.triggerHeld = false; // swapped item / form / died / shield up: drop the shot
+			return;
+		}
+		WeaponForm form = state.triggerForm;
+		ServerLevel level = player.level();
+		// Charged forms only start building charge once the previous shot's recovery is over,
+		// so a charge the HUD shows (which mirrors this rule) is never silently dropped.
+		if (form.mode != WeaponForm.FireMode.CHARGED || state.fireCooldown == 0) {
+			state.triggerTicks++;
+		}
+
+		switch (form.mode) {
+			case SEMI -> tryFireSemi(level, player, state, stack, form);
+			case AUTO -> tryFireAuto(level, player, state, form);
+			case CHARGED -> chargeFeedback(player, form, state.triggerTicks);
+		}
+	}
+
+	// ---- Per-mode handling ----------------------------------------------------
+
+	private static void tryFireSemi(ServerLevel level, ServerPlayer player, PowerState state, ItemStack stack, WeaponForm form) {
+		if (state.fireCooldown > 0) return;
+		if (PowerManager.trySpendAmmo(player, state, form.ammoCost)) {
+			fireHitscan(level, player, form);
+		}
+		state.fireCooldown = form.cooldown;
+	}
+
+	private static void tryFireAuto(ServerLevel level, ServerPlayer player, PowerState state, WeaponForm form) {
+		if (state.fireCooldown > 0) return;
+		state.fireCooldown = form.cooldown;
+		if (PowerManager.trySpendAmmo(player, state, form.ammoCost)) {
+			fireHitscan(level, player, form);
+		}
+	}
+
+	private static void chargeFeedback(ServerPlayer player, WeaponForm form, int ticks) {
+		if (form == WeaponForm.PIERCE && ticks == form.cooldown) {
+			playAt(player, SoundEvents.BEACON_POWER_SELECT, 0.6f, 1.9f);
+		} else if (form == WeaponForm.CHARGE && ServiceWeaponItem.isChargeRoundThreshold(ticks)) {
+			playAt(player, SoundEvents.RESPAWN_ANCHOR_CHARGE, 0.4f, 1.2f + 0.25f * ServiceWeaponItem.chargeRounds(ticks));
+		}
+	}
+
+	private static void releaseCharged(ServerLevel level, ServerPlayer player, PowerState state, ItemStack stack,
+									   WeaponForm form, int ticks) {
+		if (state.fireCooldown > 0) return;
+		// Press/release packets aren't phase-locked to server ticks, so the server can count one
+		// tick fewer than the client's HUD did; give that one tick back.
+		int effective = ticks + ServiceWeaponItem.CHARGE_TOLERANCE_TICKS;
+		if (form == WeaponForm.PIERCE) {
+			if (effective >= form.cooldown && PowerManager.trySpendAmmo(player, state, form.ammoCost)) {
+				fireHitscan(level, player, form);
+				state.fireCooldown = ServiceWeaponItem.recoveryTicks(form);
+			}
+		} else if (form == WeaponForm.CHARGE) {
+			int fired = 0;
+			for (int i = 0; i < ServiceWeaponItem.chargeRounds(effective); i++) {
+				if (!PowerManager.trySpendAmmo(player, state, form.ammoCost)) break;
+				fired++;
+			}
+			if (fired > 0) {
+				fireCharge(level, player, form, fired);
+				state.fireCooldown = ServiceWeaponItem.recoveryTicks(form);
+			}
+		}
+	}
+
+	// ---- Shots ----------------------------------------------------------------
+
+	private static boolean isAiming(Player player) {
+		return player.isUsingItem() && player.getUseItem().getItem() instanceof ServiceWeaponItem;
+	}
+
+	private static void fireHitscan(ServerLevel level, ServerPlayer player, WeaponForm form) {
+		Vec3 eye = player.getEyePosition();
+		Vec3 look = player.getViewVector(1f);
+		Vec3 muzzle = Hitscan.muzzle(player);
+		boolean pierce = form == WeaponForm.PIERCE;
+		double spread = form.spread * (isAiming(player) ? PowerConfig.AIM_SPREAD_MULTIPLIER : 1.0);
+
+		// Sum pellet damage per entity so a Shatter blast lands as one big hit.
+		Map<Entity, Float> damage = new HashMap<>();
+		for (int i = 0; i < form.pellets; i++) {
+			Vec3 dir = Hitscan.spread(look, spread, player.getRandom());
+			// Pierce: passes through up to 8 entities and 3 blocks of cover, with no damage falloff.
+			Hitscan.Result result = Hitscan.trace(level, player, eye, dir, form.range, pierce ? 8 : 1, pierce ? 3 : 0);
+			for (Hitscan.EntityHit hit : result.hits()) {
+				damage.merge(hit.entity(), form.damage * falloff(form, hit.distance()), Float::sum);
+			}
+			Hitscan.trail(level, pierce ? ParticleTypes.END_ROD : ParticleTypes.ELECTRIC_SPARK, muzzle, result.end(), pierce ? 0.5 : 1.4);
+			level.sendParticles(ParticleTypes.CRIT, result.end().x, result.end().y, result.end().z, 2, 0.05, 0.05, 0.05, 0.1);
+		}
+		double knockback = switch (form) {
+			case SHATTER -> 0.15;
+			case PIERCE -> 0.5;
+			default -> 0.03;
+		};
+		damage.forEach((target, amount) -> Hitscan.damage(level, player, target, amount, look, knockback));
+
+		switch (form) {
+			case GRIP -> playAt(player, SoundEvents.CROSSBOW_SHOOT, 0.8f, 1.6f + player.getRandom().nextFloat() * 0.15f);
+			case SHATTER -> {
+				playAt(player, SoundEvents.FIREWORK_ROCKET_BLAST, 1.0f, 0.6f);
+				playAt(player, SoundEvents.CROSSBOW_SHOOT, 0.9f, 0.8f);
+			}
+			case SPIN -> playAt(player, SoundEvents.CROSSBOW_SHOOT, 0.45f, 1.9f + player.getRandom().nextFloat() * 0.1f);
+			case PIERCE -> playAt(player, SoundEvents.WARDEN_SONIC_BOOM, 0.35f, 2.0f);
+			default -> {}
+		}
+	}
+
+	/** Only Shatter loses damage with distance: full up close, scaling down past a few metres. */
+	private static float falloff(WeaponForm form, double distance) {
+		if (form != WeaponForm.SHATTER || distance <= PowerConfig.SHATTER_FULL_DAMAGE_RANGE) return 1f;
+		double t = (distance - PowerConfig.SHATTER_FULL_DAMAGE_RANGE) / (form.range - PowerConfig.SHATTER_FULL_DAMAGE_RANGE);
+		return (float) Math.max(PowerConfig.SHATTER_MIN_FALLOFF, 1.0 - t * (1.0 - PowerConfig.SHATTER_MIN_FALLOFF));
+	}
+
+	private static void fireCharge(ServerLevel level, ServerPlayer player, WeaponForm form, int rounds) {
+		LivingEntity target = Targeting.findTarget(player, form.range, isAiming(player) ? 8.0 : 15.0);
+		Vec3 look = player.getViewVector(1f);
+		Vec3 muzzle = Hitscan.muzzle(player);
+		float radius = PowerConfig.CHARGE_BLAST_RADIUS[Math.min(rounds, PowerConfig.CHARGE_BLAST_RADIUS.length) - 1];
+		for (int i = 0; i < rounds; i++) {
+			// Fan multiple rounds out slightly; homing pulls them back together.
+			double offset = (i - (rounds - 1) / 2.0) * 0.12;
+			Vec3 side = new Vec3(-look.z, 0, look.x).normalize().scale(offset);
+			Vec3 dir = look.add(side).add(0, 0.04 * i, 0).normalize();
+			level.addFreshEntity(ChargeRoundEntity.create(level, player, muzzle, dir, target, form.damage, radius));
+		}
+		playAt(player, SoundEvents.BLAZE_SHOOT, 0.8f, 1.2f);
+	}
+
+	private static void playAt(Player player, SoundEvent sound, float volume, float pitch) {
+		player.level().playSound(null, player.getX(), player.getY(), player.getZ(), sound, SoundSource.PLAYERS, volume, pitch);
+	}
+}

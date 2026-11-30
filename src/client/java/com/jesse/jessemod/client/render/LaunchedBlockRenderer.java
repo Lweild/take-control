@@ -1,0 +1,163 @@
+package com.jesse.jessemod.client.render;
+
+import com.jesse.jessemod.entity.LaunchedBlockEntity;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.client.renderer.entity.EntityRenderer;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.client.renderer.entity.FallingBlockRenderer;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.client.renderer.entity.state.FallingBlockRenderState;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.Map;
+import java.util.WeakHashMap;
+
+/**
+ * Draws a Launch object.
+ * <ul>
+ *   <li>Block: exactly like a vanilla falling block (delegated to {@link FallingBlockRenderer}).</li>
+ *   <li>Body: a client-only "dummy" of the dead mob's type, drawn by that mob's own
+ *       vanilla renderer and laid flat, so any mob (even modded ones) looks right.</li>
+ *   <li>Arrow: the same dummy trick with the arrow's renderer, pointed along its heading.</li>
+ * </ul>
+ * Held objects wobble gently; thrown ones tumble.
+ */
+public class LaunchedBlockRenderer extends EntityRenderer<LaunchedBlockEntity, LaunchedBlockRenderer.State> {
+	private final FallingBlockRenderer blockRenderer;
+	private final EntityRenderDispatcher dispatcher;
+	/** One dummy body per launched entity, dropped automatically when the entity is gone. */
+	private final Map<LaunchedBlockEntity, Entity> dummies = new WeakHashMap<>();
+
+	public LaunchedBlockRenderer(EntityRendererProvider.Context context) {
+		super(context);
+		this.blockRenderer = new FallingBlockRenderer(context);
+		this.dispatcher = context.getEntityRenderDispatcher();
+		this.shadowRadius = 0.4f;
+	}
+
+	public static class State extends FallingBlockRenderState {
+		public boolean launched;
+		/** Set for bodies: the dead mob's own render state + renderer. */
+		public EntityRenderState bodyState;
+		public EntityRenderer<?, ?> bodyRenderer;
+		public float bodyHeight;
+		/** An arrow: drawn pointing along its heading, without tumbling. */
+		public boolean arrow;
+	}
+
+	@Override
+	public State createRenderState() {
+		return new State();
+	}
+
+	@Override
+	public void extractRenderState(LaunchedBlockEntity entity, State state, float partialTick) {
+		super.extractRenderState(entity, state, partialTick);
+		state.launched = entity.isLaunched();
+		state.bodyState = null;
+		state.bodyRenderer = null;
+		state.arrow = entity.isArrow();
+
+		EntityType<?> bodyType = entity.getBodyType();
+		if (bodyType != null) {
+			Entity dummy = dummies.computeIfAbsent(entity, e -> {
+				Entity created = bodyType.create(e.level(), EntitySpawnReason.LOAD);
+				// Never added to the world, so it has no id; renderers read it (e.g. as a random seed).
+				// Negative ids can't collide with real entities.
+				if (created != null) created.setId(-1000 - e.getId());
+				return created;
+			});
+			if (dummy != null) {
+				extractBody(entity, dummy, state, partialTick);
+				return;
+			}
+		}
+
+		BlockPos pos = BlockPos.containing(entity.getX(), entity.getBoundingBox().maxY, entity.getZ());
+		state.movingBlockRenderState.randomSeedPos = entity.getOrigin();
+		state.movingBlockRenderState.blockPos = pos;
+		state.movingBlockRenderState.blockState = entity.getBlockState();
+		if (entity.level() instanceof ClientLevel level) {
+			state.movingBlockRenderState.biome = level.getBiome(pos);
+			state.movingBlockRenderState.cardinalLighting = level.cardinalLighting();
+			state.movingBlockRenderState.lightEngine = level.getLightEngine();
+		}
+	}
+
+	private void extractBody(LaunchedBlockEntity entity, Entity dummy, State state, float partialTick) {
+		// Put the dummy exactly where our entity is this frame, facing a fixed way
+		// (arrows: along their flight once thrown, where the owner looks while held).
+		Vec3 pos = entity.getPosition(partialTick);
+		float yaw = entity.getYRot();
+		float pitch = 0f;
+		if (entity.isArrow()) {
+			Entity owner = entity.level().getEntity(entity.getOwnerId());
+			Vec3 dir = entity.isHeld() && owner != null ? owner.getViewVector(partialTick) : entity.getDeltaMovement();
+			if (dir.lengthSqr() > 1.0E-6) {
+				yaw = (float) (Mth.atan2(dir.x, dir.z) * Mth.RAD_TO_DEG);
+				pitch = (float) (Mth.atan2(dir.y, dir.horizontalDistance()) * Mth.RAD_TO_DEG);
+			}
+		}
+		dummy.setPos(pos);
+		dummy.setOldPosAndRot(pos, yaw, pitch);
+		dummy.setYRot(yaw);
+		dummy.setXRot(pitch);
+		dummy.tickCount = entity.tickCount;
+		if (dummy instanceof LivingEntity living) {
+			living.yBodyRot = living.yBodyRotO = yaw;
+			living.yHeadRot = living.yHeadRotO = yaw;
+		}
+		EntityRenderer<? super Entity, ?> renderer = dispatcher.getRenderer(dummy);
+		state.bodyRenderer = renderer;
+		state.bodyState = renderer.createRenderState(dummy, partialTick);
+		state.bodyHeight = dummy.getBbHeight();
+	}
+
+	@Override
+	@SuppressWarnings({"unchecked", "rawtypes"})
+	public void submit(State state, PoseStack poseStack, SubmitNodeCollector collector, CameraRenderState camera) {
+		float t = state.ageInTicks;
+		boolean body = state.bodyState != null;
+		float pivot = body ? state.bodyHeight * 0.5f : 0.5f;
+
+		poseStack.pushPose();
+		if (state.arrow) {
+			// Vanilla draws an arrow centred on its position; ours sits at the object's base.
+			poseStack.translate(0, pivot, 0);
+			((EntityRenderer) state.bodyRenderer).submit(state.bodyState, poseStack, collector, camera);
+			poseStack.popPose();
+			return;
+		}
+		// Rotate around the object's centre, not its base.
+		poseStack.translate(0, pivot, 0);
+		if (state.launched) {
+			poseStack.mulPose(Axis.XP.rotationDegrees(t * 28f));
+			poseStack.mulPose(Axis.ZP.rotationDegrees(t * 19f));
+		} else {
+			poseStack.mulPose(Axis.YP.rotationDegrees(t * 2.5f));
+			poseStack.mulPose(Axis.XP.rotationDegrees(Mth.sin(t * 0.12f) * 8f));
+		}
+		if (body) {
+			poseStack.mulPose(Axis.ZP.rotationDegrees(90f)); // limp body, lying on its side
+		}
+		poseStack.translate(0, -pivot, 0);
+
+		if (body) {
+			((EntityRenderer) state.bodyRenderer).submit(state.bodyState, poseStack, collector, camera);
+		} else {
+			blockRenderer.submit(state, poseStack, collector, camera);
+		}
+		poseStack.popPose();
+	}
+}

@@ -1,0 +1,68 @@
+package com.jesse.jessemod.power;
+
+/**
+ * Server-side, per-player mutable state for the weapon and abilities.
+ * Lives in a (non-persistent) data attachment on the player, so it resets on
+ * death/relog: ammo and energy refill, levitation ends, nothing is held.
+ */
+public final class PowerState {
+	public float ammo = PowerConfig.MAX_AMMO;
+	public boolean overheated;
+	public int ammoRegenDelay;
+
+	public float energy = PowerConfig.MAX_ENERGY;
+	public int energyRegenDelay;
+
+	/** Mirrors the client's levitation phase (the client runs the state machine). */
+	public LevitationPhase levitation = LevitationPhase.NONE;
+	public int groundedTicks;
+
+	/** Left mouse button (trigger) state, sent by the client. */
+	public boolean triggerHeld;
+	public int triggerTicks;
+	/** Form the trigger was pulled in; switching forms mid-hold cancels the shot. */
+	public WeaponForm triggerForm = WeaponForm.GRIP;
+	/** Ticks until the weapon may fire again (own timer, so it never blocks right-click aiming). */
+	public int fireCooldown;
+
+	/** Entity ids of the Launch objects currently held (at most {@link PowerConfig#LAUNCH_MAX_HELD}). */
+	public final java.util.List<Integer> heldIds = new java.util.ArrayList<>();
+
+	public int evadeCooldown;
+	/** Ticks left in the parry window (Sneak + Evade). */
+	public int parryTicks;
+	/** This parry already blocked something (its second half of energy is paid once). */
+	public boolean parryLanded;
+	/** Blocks of dash still to travel; > 0 while dashing. */
+	public double dashRemaining;
+	/** The dash just finished: send one "stop" velocity so it ends crisply. */
+	public boolean dashStopPending;
+	public double dashX;
+	public double dashZ;
+
+	/** Throttles the "click" sound when trying to fire an overheated weapon. */
+	public int dryFireCooldown;
+
+	// Last values sent to the client, so we only sync on change.
+	int lastSentAmmo = Integer.MIN_VALUE;
+	int lastSentEnergy = Integer.MIN_VALUE;
+	boolean lastSentOverheated;
+	int lastSentHeldCount = Integer.MIN_VALUE;
+
+	void markSynced(int ammoQ, int energyQ) {
+		lastSentAmmo = ammoQ;
+		lastSentEnergy = energyQ;
+		lastSentOverheated = overheated;
+		lastSentHeldCount = heldIds.size();
+	}
+
+	boolean needsSync(int ammoQ, int energyQ) {
+		return ammoQ != lastSentAmmo || energyQ != lastSentEnergy
+				|| overheated != lastSentOverheated || heldIds.size() != lastSentHeldCount;
+	}
+
+	/** Force the next tick to resend everything (e.g. after respawn). */
+	public void invalidateSync() {
+		lastSentAmmo = Integer.MIN_VALUE;
+	}
+}

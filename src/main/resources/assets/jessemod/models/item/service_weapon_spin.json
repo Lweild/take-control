@@ -1,0 +1,6 @@
+{
+	"parent": "jessemod:item/service_weapon",
+	"textures": {
+		"layer0": "jessemod:item/service_weapon_spin"
+	}
+}
