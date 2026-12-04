@@ -100,6 +100,11 @@ refunded if you lower it yourself). Levitate is free.
 | Pierce | 24 | Charge ~1 s. 2 shots per full magazine. One-shots a zombie, passes through enemies and up to 3 blocks of cover, no falloff |
 | Charge | 10 + blast | Each ~0.6 s of charge loads a homing explosive round (max 3). 3 rounds per magazine, so one fully charged shot uses all your ammo. The blast grows with the charge: **3 / 7 / 11-block radius** when you fire 1 / 2 / 3 rounds (every round of a full shot blasts 11 blocks). Blast damage 24 at the centre, down to 6 at the edge, less through cover. Never breaks blocks or hurts you, your allies or dropped loot |
 
+**Headshots**: Grip, Shatter, Spin and Pierce deal **1.5× damage** when the shot lands at head
+height (from a little below the eyes to the top of the hitbox). Shatter counts it per pellet, so
+only the pellets that hit the head get the bonus. You hear a "ding" and see sparks at the head.
+Charge rounds explode, so they never headshot.
+
 **Launch**: launchable blocks are solid, breakable, non-container blocks (obsidian yes;
 bedrock, chests and doors no). The same rule applies to blocks taken from your inventory. If the
 crosshair isn't on one, the nearest exposed block near where you look is picked.
@@ -139,7 +144,7 @@ every tick). A parry blocks a hit first, so parrying under the shield costs it n
 
 Most numbers can be changed in-game: **Mods → Jesse Mod → Config** (needs
 [Mod Menu](https://github.com/TerraformersMC/ModMenu) and Cloth Config). This covers per-form
-ammo cost and damage, Charge blast radius and damage, regen speeds, aiming, ability costs and damage,
+ammo cost and damage, the headshot multiplier, Charge blast radius and damage, regen speeds, aiming, ability costs and damage,
 Launch / Seize limits, arrow and collateral damage, the seized-mob fade rate,
 Evade distance, parry window, Shield cost and durability, and Levitate height / hover time / fall speed. Every field has a tooltip and a
 Reset button. Values are saved to `config/jessemod.json`, which you can also edit by hand

@@ -71,6 +71,8 @@
 	"config.jessemod.aim_spread.tooltip": "Spread while aiming (right-click), as a fraction of normal. 0 = perfectly accurate.",
 	"config.jessemod.aim_zoom": "Aiming field of view",
 	"config.jessemod.aim_zoom.tooltip": "Field of view while aiming, as a fraction of normal (smaller = more zoom).",
+	"config.jessemod.headshot_multiplier": "Headshot damage multiplier",
+	"config.jessemod.headshot_multiplier.tooltip": "Grip, Shatter (per pellet), Spin and Pierce deal this many times their damage on a headshot. Charge rounds are explosive and never headshot.",
 	"config.jessemod.charge_radius_1": "Charge: blast radius, 1 round",
 	"config.jessemod.charge_radius_1.tooltip": "Blast radius in blocks when you release after loading 1 round.",
 	"config.jessemod.charge_radius_2": "Charge: blast radius, 2 rounds",

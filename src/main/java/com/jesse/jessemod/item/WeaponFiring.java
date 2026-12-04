@@ -11,6 +11,7 @@ import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.Targeting;
 import com.jesse.jessemod.power.WeaponForm;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
@@ -156,14 +157,18 @@ public final class WeaponFiring {
 		boolean pierce = form == WeaponForm.PIERCE;
 		double spread = form.spread * (isAiming(player) ? PowerConfig.AIM_SPREAD_MULTIPLIER : 1.0);
 
-		// Sum pellet damage per entity so a Shatter blast lands as one big hit.
+		// Sum pellet damage per entity so a Shatter blast lands as one big hit. Headshots count per
+		// pellet: only the pellets that hit the head get the bonus.
 		Map<Entity, Float> damage = new HashMap<>();
+		Map<Entity, Vec3> headshots = new HashMap<>();
 		for (int i = 0; i < form.pellets; i++) {
 			Vec3 dir = Hitscan.spread(look, spread, player.getRandom());
 			// Pierce: passes through up to 8 entities and 3 blocks of cover, with no damage falloff.
 			Hitscan.Result result = Hitscan.trace(level, player, eye, dir, form.range, pierce ? 8 : 1, pierce ? 3 : 0);
 			for (Hitscan.EntityHit hit : result.hits()) {
-				damage.merge(hit.entity(), form.damage * falloff(form, hit.distance()), Float::sum);
+				float head = hit.headshot() ? PowerConfig.HEADSHOT_MULTIPLIER : 1f;
+				damage.merge(hit.entity(), form.damage * falloff(form, hit.distance()) * head, Float::sum);
+				if (hit.headshot()) headshots.putIfAbsent(hit.entity(), hit.point());
 			}
 			Hitscan.trail(level, pierce ? ParticleTypes.END_ROD : ParticleTypes.ELECTRIC_SPARK, muzzle, result.end(), pierce ? 0.5 : 1.4);
 			level.sendParticles(ParticleTypes.CRIT, result.end().x, result.end().y, result.end().z, 2, 0.05, 0.05, 0.05, 0.1);
@@ -174,6 +179,7 @@ public final class WeaponFiring {
 			default -> 0.03;
 		};
 		damage.forEach((target, amount) -> Hitscan.damage(level, player, target, amount, look, knockback));
+		if (!headshots.isEmpty()) headshotFeedback(level, player, headshots.values());
 
 		switch (form) {
 			case GRIP -> playAt(player, SoundEvents.CROSSBOW_SHOOT, 0.8f, 1.6f + player.getRandom().nextFloat() * 0.15f);
@@ -185,6 +191,14 @@ public final class WeaponFiring {
 			case PIERCE -> playAt(player, SoundEvents.WARDEN_SONIC_BOOM, 0.35f, 2.0f);
 			default -> {}
 		}
+	}
+
+	/** A burst of sparks on each head hit, and vanilla's arrow "ding" for the shooter only. */
+	private static void headshotFeedback(ServerLevel level, ServerPlayer player, java.util.Collection<Vec3> points) {
+		for (Vec3 p : points) {
+			level.sendParticles(ParticleTypes.CRIT, p.x, p.y, p.z, 10, 0.1, 0.1, 0.1, 0.35);
+		}
+		player.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.PLAY_ARROW_HIT_SOUND, 0f));
 	}
 
 	/** Only Shatter loses damage with distance: full up close, scaling down past a few metres. */

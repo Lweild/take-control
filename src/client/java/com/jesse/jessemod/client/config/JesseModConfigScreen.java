@@ -59,6 +59,7 @@ public final class JesseModConfigScreen {
 		floatField(weapon, eb, "overheat_regen", edit.overheatRegenPerSecond, def.overheatRegenPerSecond, 1f, 1000f, v -> edit.overheatRegenPerSecond = v);
 		doubleField(weapon, eb, "aim_spread", edit.aimSpreadMultiplier, def.aimSpreadMultiplier, 0.0, 1.0, v -> edit.aimSpreadMultiplier = v);
 		floatField(weapon, eb, "aim_zoom", edit.aimZoom, def.aimZoom, 0.3f, 1f, v -> edit.aimZoom = v);
+		floatField(weapon, eb, "headshot_multiplier", edit.headshotMultiplier, def.headshotMultiplier, 1f, 10f, v -> edit.headshotMultiplier = v);
 		floatField(weapon, eb, "charge_radius_1", edit.chargeBlastRadius1, def.chargeBlastRadius1, 0.5f, 24f, v -> edit.chargeBlastRadius1 = v);
 		floatField(weapon, eb, "charge_radius_2", edit.chargeBlastRadius2, def.chargeBlastRadius2, 0.5f, 24f, v -> edit.chargeBlastRadius2 = v);
 		floatField(weapon, eb, "charge_radius_3", edit.chargeBlastRadius3, def.chargeBlastRadius3, 0.5f, 24f, v -> edit.chargeBlastRadius3 = v);

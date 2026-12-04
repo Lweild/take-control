@@ -28,6 +28,10 @@ public final class PowerConfig {
 	/** Shatter does full damage up to this distance, then falls off toward {@link #SHATTER_MIN_FALLOFF} at max range. */
 	public static double SHATTER_FULL_DAMAGE_RANGE = 5.0;
 	public static final float SHATTER_MIN_FALLOFF = 0.3f;
+	/** Hitscan forms (Grip, Shatter, Spin, Pierce) deal this much more on a headshot. Charge rounds don't. */
+	public static float HEADSHOT_MULTIPLIER = 1.5f;
+	/** The head zone starts this far below the eyes, as a share of the mob's height (min 0.2 blocks). */
+	public static final double HEAD_ZONE_FRACTION = 0.13;
 	/**
 	 * Charge rounds: blast radius in blocks by how many rounds the shot fired (1 / 2 / 3).
 	 * Every round of a 3-round volley explodes with the 11-block radius.

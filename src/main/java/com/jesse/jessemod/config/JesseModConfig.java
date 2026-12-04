@@ -53,6 +53,8 @@ public final class JesseModConfig {
 	public float overheatRegenPerSecond = PowerConfig.OVERHEAT_REGEN_PER_TICK * 20f;
 	public double aimSpreadMultiplier = PowerConfig.AIM_SPREAD_MULTIPLIER;
 	public float aimZoom = PowerConfig.AIM_FOV_MULTIPLIER;
+	/** Damage multiplier for headshots (Grip, Shatter, Spin, Pierce; not Charge). */
+	public float headshotMultiplier = PowerConfig.HEADSHOT_MULTIPLIER;
 	/** Charge blast radius (blocks) when the shot fired 1, 2 or 3 rounds. */
 	public float chargeBlastRadius1 = PowerConfig.CHARGE_BLAST_RADIUS[0];
 	public float chargeBlastRadius2 = PowerConfig.CHARGE_BLAST_RADIUS[1];
@@ -182,6 +184,7 @@ public final class JesseModConfig {
 		PowerConfig.OVERHEAT_REGEN_PER_TICK = Math.max(0.05f, overheatRegenPerSecond / 20f);
 		PowerConfig.AIM_SPREAD_MULTIPLIER = Mth.clamp(aimSpreadMultiplier, 0.0, 1.0);
 		PowerConfig.AIM_FOV_MULTIPLIER = Mth.clamp(aimZoom, 0.3f, 1.0f);
+		PowerConfig.HEADSHOT_MULTIPLIER = Mth.clamp(headshotMultiplier, 1f, 10f);
 		PowerConfig.CHARGE_BLAST_RADIUS[0] = Mth.clamp(chargeBlastRadius1, 0.5f, 24f);
 		PowerConfig.CHARGE_BLAST_RADIUS[1] = Mth.clamp(chargeBlastRadius2, 0.5f, 24f);
 		PowerConfig.CHARGE_BLAST_RADIUS[2] = Mth.clamp(chargeBlastRadius3, 0.5f, 24f);

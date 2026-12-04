@@ -11,6 +11,7 @@ import com.jesse.jessemod.config.JesseModConfig;
 import com.jesse.jessemod.entity.LaunchDamage;
 import com.jesse.jessemod.entity.LaunchedBlockEntity;
 import com.jesse.jessemod.item.ServiceWeaponItem;
+import com.jesse.jessemod.power.Hitscan;
 import com.jesse.jessemod.power.LevitationPhase;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.PowerManager;
@@ -74,6 +75,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 			testFiringAndAiming(ctx);
 			testFormWheel(ctx);
 			testFormDamage(ctx);
+			testHeadshots(ctx);
 			testLaunch(ctx);
 			testSeize(ctx);
 			testEvade(ctx);
@@ -975,6 +977,60 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 	private float energy() {
 		return server.computeOnServer(s -> PowerManager.get(player(s)).energy);
+	}
+
+	// ---- Headshots --------------------------------------------------------------
+
+	/** Point the client's view at a world position (TestInput only aims at blocks or angles). */
+	private void aimAt(ClientGameTestContext ctx, Vec3 target) {
+		float[] angles = ctx.computeOnClient(mc -> {
+			Vec3 d = target.subtract(mc.player.getEyePosition());
+			float yaw = (float) Math.toDegrees(Math.atan2(-d.x, d.z));
+			float pitch = (float) -Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z)));
+			return new float[] {yaw, pitch};
+		});
+		ctx.getInput().lookAt(angles[0], angles[1]);
+		ctx.waitTicks(2);
+	}
+
+	/** Hitscan shots at head height deal the headshot bonus; shots at the body don't. */
+	private void testHeadshots(ClientGameTestContext ctx) {
+		clearArena();
+		refill();
+		setForm(ctx, WeaponForm.GRIP);
+		Vec3 at = floorPos(0, -6);
+		spawnZombie(at);
+		ctx.waitTicks(2);
+
+		// Detection: a ray at eye level is a headshot, one at the waist isn't (Charge is never hitscan).
+		boolean[] flags = server.computeOnServer(s -> {
+			ServerPlayer p = player(s);
+			Zombie z = zombiesNear(s, at, 1.0).getFirst();
+			Vec3 eye = p.getEyePosition();
+			Hitscan.Result head = Hitscan.trace(p.level(), p, eye, new Vec3(z.getX(), z.getEyeY(), z.getZ()).subtract(eye).normalize(), 20, 1, 0);
+			Hitscan.Result body = Hitscan.trace(p.level(), p, eye, new Vec3(z.getX(), z.getY() + 0.8, z.getZ()).subtract(eye).normalize(), 20, 1, 0);
+			return new boolean[] {!head.hits().isEmpty() && head.hits().getFirst().headshot(),
+					!body.hits().isEmpty() && !body.hits().getFirst().headshot()};
+		});
+		check(flags[0], "a shot at the zombie's eyes should count as a headshot");
+		check(flags[1], "a shot at the zombie's waist should not count as a headshot");
+
+		// End to end: a real Grip shot at the head hurts ~1.5x more than one at the body.
+		double eyeY = server.computeOnServer(s -> zombiesNear(s, at, 1.0).getFirst().getEyeY());
+		aimAt(ctx, new Vec3(at.x, eyeY, at.z));
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(6);
+		float headLoss = 20f - zombieHealth(at);
+		server.runOnServer(s -> zombiesNear(s, at, 1.0).getFirst().setHealth(20f));
+		aimAt(ctx, new Vec3(at.x, at.y + 0.8, at.z));
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(6);
+		float bodyLoss = 20f - zombieHealth(at);
+		check(bodyLoss > 0f, "the body shot should hit, lost " + bodyLoss);
+		check(headLoss > bodyLoss * 1.3f, "a headshot should deal more (x" + PowerConfig.HEADSHOT_MULTIPLIER + "): head " + headLoss + " vs body " + bodyLoss);
+		ctx.getInput().lookAt(180f, 0f);
+		clearArena();
+		refill();
 	}
 
 	// ---- Shield ---------------------------------------------------------------

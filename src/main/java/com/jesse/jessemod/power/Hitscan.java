@@ -28,7 +28,8 @@ import java.util.Optional;
 public final class Hitscan {
 	private Hitscan() {}
 
-	public record EntityHit(Entity entity, Vec3 point, double distance) {}
+	/** {@code headshot}: the shot first touched this (living) target at head height. */
+	public record EntityHit(Entity entity, Vec3 point, double distance, boolean headshot) {}
 
 	public record Result(Vec3 end, List<EntityHit> hits) {}
 
@@ -73,7 +74,7 @@ public final class Hitscan {
 		for (Entity e : level.getEntities(shooter, sweep, e -> canHit(shooter, e))) {
 			AABB box = e.getBoundingBox().inflate(e.getPickRadius() + 0.1);
 			Optional<Vec3> clip = box.contains(from) ? Optional.of(from) : box.clip(from, finalEnd);
-			clip.ifPresent(point -> hits.add(new EntityHit(e, point, point.distanceTo(from))));
+			clip.ifPresent(point -> hits.add(new EntityHit(e, point, point.distanceTo(from), isHeadshot(e, point))));
 		}
 		hits.sort(Comparator.comparingDouble(EntityHit::distance));
 		List<EntityHit> limited = hits.size() > maxEntities ? new ArrayList<>(hits.subList(0, maxEntities)) : hits;
@@ -81,6 +82,22 @@ public final class Hitscan {
 		// A non-piercing shot visually stops at the first entity it hits.
 		Vec3 visualEnd = (maxEntities == 1 && !limited.isEmpty()) ? limited.getFirst().point() : finalEnd;
 		return new Result(visualEnd, limited);
+	}
+
+	/**
+	 * Did a shot whose first contact with {@code target} is {@code point} hit its head? The head zone
+	 * is everything from a little below the eyes to the top of the hitbox. Using the first contact
+	 * means a shot from below that enters the legs and exits the head is a body shot, as it should be.
+	 */
+	public static boolean isHeadshot(Entity target, Vec3 point) {
+		if (!(target instanceof LivingEntity)) return false;
+		return point.y >= headZoneBottom(target);
+	}
+
+	/** Bottom of the head zone, in world Y. */
+	public static double headZoneBottom(Entity target) {
+		double depth = Math.max(0.2, target.getBbHeight() * PowerConfig.HEAD_ZONE_FRACTION);
+		return Math.max(target.getBoundingBox().minY, target.getEyeY() - depth);
 	}
 
 	public static boolean canHit(Entity shooter, Entity e) {
