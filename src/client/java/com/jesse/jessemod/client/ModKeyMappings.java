@@ -23,6 +23,8 @@ public final class ModKeyMappings {
 	public static final KeyMapping EVADE = register("evade", GLFW.GLFW_KEY_LEFT_ALT);
 	/** Raise a damage-absorbing shield; press again to lower it (refund for the durability left). */
 	public static final KeyMapping SHIELD = register("shield", GLFW.GLFW_KEY_H);
+	/** Open the skill tree (spend ability points). */
+	public static final KeyMapping SKILL_TREE = register("skill_tree", GLFW.GLFW_KEY_K);
 	// Firing is left-click and aiming is right-click (with the weapon in the main hand).
 	// Levitate has no key of its own: double-press Jump in mid-air.
 

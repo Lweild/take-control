@@ -7,10 +7,14 @@ import com.jesse.jessemod.power.PowerState;
 import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.registry.ModAttachments;
+import com.jesse.jessemod.skill.SkillTree;
+import io.netty.buffer.ByteBuf;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.network.chat.Component;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -26,8 +30,8 @@ import net.minecraft.world.phys.Vec3;
  * Shield: a bubble around the player that soaks up every kind of damage from every
  * direction (only {@code /kill} and the void get through) until its durability runs out.
  * <ul>
- *   <li>Raising it costs {@link PowerConfig#SHIELD_COST} energy and gives
- *       {@link PowerConfig#SHIELD_DURABILITY} durability (shown on the XP bar).</li>
+ *   <li>Raising it costs {@link PowerConfig#SHIELD_COST} energy and gives the durability of the
+ *       player's Shield skill level ({@link SkillTree#shieldDurability}; shown on the XP bar).</li>
  *   <li>Each hit takes its full damage off the durability, before armour. A hit bigger than
  *       what's left breaks the shield, and none of it carries over to you.</li>
  *   <li>Pressing the key again lowers it and refunds energy for the durability left.</li>
@@ -41,10 +45,30 @@ import net.minecraft.world.phys.Vec3;
 public final class ShieldAbility {
 	private ShieldAbility() {}
 
+	/** A raised shield: durability {@code left} out of the {@code max} it was raised with. */
+	public record Charge(float left, float max) {
+		public static final StreamCodec<ByteBuf, Charge> STREAM_CODEC = StreamCodec.composite(
+				ByteBufCodecs.FLOAT, Charge::left,
+				ByteBufCodecs.FLOAT, Charge::max,
+				Charge::new);
+	}
+
 	/** Durability left, or 0 with no shield. Works on both sides (the attachment is synced). */
 	public static float durability(Player player) {
-		Float left = player.getAttached(ModAttachments.SHIELD);
-		return left == null ? 0f : left;
+		Charge charge = player.getAttached(ModAttachments.SHIELD);
+		return charge == null ? 0f : charge.left();
+	}
+
+	/** Durability the current shield was raised with, or 0 with no shield (both sides). */
+	public static float maxDurability(Player player) {
+		Charge charge = player.getAttached(ModAttachments.SHIELD);
+		return charge == null ? 0f : charge.max();
+	}
+
+	/** Share of the durability left, 0..1 (0 with no shield). For the HUD bar and the bubble. */
+	public static float fraction(Player player) {
+		float max = maxDurability(player);
+		return max > 0f ? Math.clamp(durability(player) / max, 0f, 1f) : 0f;
 	}
 
 	public static boolean isShielded(Player player) {
@@ -72,8 +96,9 @@ public final class ShieldAbility {
 		}
 		// Lowering is always allowed (it may have been locked while up); raising needs the unlock.
 		if (Unlocks.refuseIfLocked(player, Unlock.SHIELD)) return;
-		if (!PowerManager.trySpendEnergy(player, state, PowerConfig.SHIELD_COST)) return;
-		player.setAttached(ModAttachments.SHIELD, PowerConfig.SHIELD_DURABILITY);
+		float durability = SkillTree.shieldDurability(player);
+		if (durability <= 0f || !PowerManager.trySpendEnergy(player, state, PowerConfig.SHIELD_COST)) return;
+		player.setAttached(ModAttachments.SHIELD, new Charge(durability, durability));
 		// No finishing that bite or bow draw under the shield, and a held trigger is dropped.
 		player.stopUsingItem();
 		state.triggerHeld = false;
@@ -84,17 +109,28 @@ public final class ShieldAbility {
 		level.playSound(null, c.x, c.y, c.z, SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 0.8f, 1.8f);
 	}
 
-	/** Lowered on purpose: refund the share of the cost that the durability left is worth. */
 	/** Takes the shield down as if it were at full durability (full energy back), e.g. when Shield gets locked. */
 	public static void lowerWithFullRefund(ServerPlayer player) {
-		if (isShielded(player)) lower(player, PowerManager.get(player), PowerConfig.SHIELD_DURABILITY);
+		if (isShielded(player)) lower(player, PowerManager.get(player), maxDurability(player));
 	}
 
+	/**
+	 * The Shield skill went down a level while the shield is up: it can't hold more than the new
+	 * level gives. (Losing the skill entirely lowers it with a full refund instead; see Unlocks.)
+	 */
+	public static void clampToMax(ServerPlayer player) {
+		Charge charge = player.getAttached(ModAttachments.SHIELD);
+		float max = SkillTree.shieldDurability(player);
+		if (charge == null || max <= 0f || charge.max() <= max) return;
+		player.setAttached(ModAttachments.SHIELD, new Charge(Math.min(charge.left(), max), max));
+	}
+
+	/** Lowered on purpose: refund the share of the cost that the durability left is worth. */
 	private static void lower(ServerPlayer player, PowerState state, float left) {
+		float max = maxDurability(player);
 		player.removeAttached(ModAttachments.SHIELD);
-		if (!player.isCreative() && PowerConfig.SHIELD_DURABILITY > 0f) {
-			float refund = PowerConfig.SHIELD_COST * Math.min(1f, left / PowerConfig.SHIELD_DURABILITY);
-			state.energy = Math.min(PowerConfig.MAX_ENERGY, state.energy + refund);
+		if (!player.isCreative() && max > 0f) {
+			PowerManager.refundEnergy(player, state, PowerConfig.SHIELD_COST * Math.min(1f, left / max));
 		}
 		Vec3 c = player.getBoundingBox().getCenter();
 		player.level().playSound(null, c.x, c.y, c.z, SoundEvents.BEACON_DEACTIVATE, SoundSource.PLAYERS, 0.8f, 1.7f);
@@ -140,7 +176,7 @@ public final class ShieldAbility {
 		if (absorbed >= left) {
 			shatter(player); // the whole hit is absorbed, nothing carries over
 		} else {
-			player.setAttached(ModAttachments.SHIELD, left - absorbed);
+			player.setAttached(ModAttachments.SHIELD, new Charge(left - absorbed, maxDurability(player)));
 			hitFeedback(player, source);
 		}
 		return false;

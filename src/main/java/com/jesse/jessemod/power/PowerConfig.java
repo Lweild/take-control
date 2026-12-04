@@ -85,8 +85,6 @@ public final class PowerConfig {
 	public static float SEIZE_COST = 40f;
 	public static double SEIZE_RANGE = 16.0;
 	public static int SEIZE_MAX_ALLIES = 3;
-	/** An enemy at or below this fraction of max health can be seized. */
-	public static float SEIZE_HEALTH_FRACTION = 0.30f;
 	/** Out of combat, a seized mob loses this fraction of its max health per second until it dies (40 s by default). */
 	public static float SEIZE_DECAY_PER_SECOND = 0.025f;
 	/** A seized mob counts as out of combat once it has no target and hasn't hit or been hit for this many ticks. */
@@ -97,8 +95,6 @@ public final class PowerConfig {
 	// ---- Evade ----------------------------------------------------------------
 	public static float EVADE_COST = 20f;
 	public static int EVADE_COOLDOWN = 14;
-	/** Dash length in blocks (shorter if you hit a wall). */
-	public static double EVADE_DISTANCE = 10.0;
 	/** Blocks per tick during the dash: 10 blocks takes ~7 ticks (a third of a second). */
 	public static final double EVADE_SPEED = 1.5;
 	/** How long a parry blocks hits (0.4 s). */
@@ -107,8 +103,6 @@ public final class PowerConfig {
 	// ---- Shield ---------------------------------------------------------------
 	/** Energy to raise the shield. Lowering it yourself refunds this times the share of durability left. */
 	public static float SHIELD_COST = 30f;
-	/** Damage the shield soaks up before it breaks. The hit that breaks it is still absorbed in full. */
-	public static float SHIELD_DURABILITY = 40f;
 	/** Radius of the bubble around the player's middle (for visuals and hit sparks only). */
 	public static final double SHIELD_RADIUS = 1.3;
 

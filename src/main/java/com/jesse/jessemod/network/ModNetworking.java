@@ -8,6 +8,8 @@ import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.item.ServiceWeaponItem;
 import com.jesse.jessemod.item.WeaponFiring;
 import com.jesse.jessemod.config.JesseModConfig;
+import com.jesse.jessemod.skill.SkillManager;
+import com.jesse.jessemod.skill.SkillNode;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -27,6 +29,8 @@ public final class ModNetworking {
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.Levitate.TYPE, ModPayloads.Levitate.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.Trigger.TYPE, ModPayloads.Trigger.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.Shield.TYPE, ModPayloads.Shield.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.SpendSkillPoint.TYPE, ModPayloads.SpendSkillPoint.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.ResetSkills.TYPE, ModPayloads.ResetSkills.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.PowerSync.TYPE, ModPayloads.PowerSync.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.ConfigSync.TYPE, ModPayloads.ConfigSync.CODEC);
 
@@ -57,5 +61,11 @@ public final class ModNetworking {
 				(payload, ctx) -> ShieldAbility.toggle(ctx.player()));
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.Levitate.TYPE,
 				(payload, ctx) -> LevitateAbility.onClientPhase(ctx.player(), payload.phase()));
+		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.SpendSkillPoint.TYPE, (payload, ctx) -> {
+			SkillNode[] nodes = SkillNode.values();
+			if (payload.node() >= 0 && payload.node() < nodes.length) SkillManager.tryUpgrade(ctx.player(), nodes[payload.node()]);
+		});
+		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.ResetSkills.TYPE,
+				(payload, ctx) -> SkillManager.reset(ctx.player()));
 	}
 }

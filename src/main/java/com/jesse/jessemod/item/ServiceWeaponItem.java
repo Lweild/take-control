@@ -1,11 +1,11 @@
 package com.jesse.jessemod.item;
 
-import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.PowerManager;
 import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.WeaponForm;
 import com.jesse.jessemod.registry.ModComponents;
+import com.jesse.jessemod.skill.SkillTree;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -48,12 +48,17 @@ public class ServiceWeaponItem extends Item {
 	}
 
 	/**
-	 * Shots the server will allow right now: ammo > 0 permits a shot even below cost
-	 * (see PowerManager.trySpendAmmo), and none while overheated.
+	 * Shots the server will allow right now (see PowerManager.trySpendAmmo): none while overheated;
+	 * normally ammo > 0 permits a shot even below its cost, but once overheating is gone (Weapon
+	 * cooling maxed) every shot needs its full cost.
 	 */
-	public static int shotsAvailable(WeaponForm form, float ammo, boolean overheated) {
+	public static int shotsAvailable(Player player, WeaponForm form, float ammo, boolean overheated) {
 		if (overheated || ammo <= 0f) return 0;
-		return Math.min(shotsPerFullAmmo(form), (int) Math.ceil(ammo / form.ammoCost - 1.0E-4));
+		float cost = SkillTree.ammoCost(player, form);
+		int shots = SkillTree.overheats(player)
+				? (int) Math.ceil(ammo / cost - 1.0E-4)
+				: (int) Math.floor(ammo / cost + 1.0E-3);
+		return Math.min(shotsPerFullAmmo(player, form), shots);
 	}
 
 	public ServiceWeaponItem(Properties properties) {
@@ -68,30 +73,37 @@ public class ServiceWeaponItem extends Item {
 		return stack.getItem() instanceof ServiceWeaponItem;
 	}
 
-	/** How many Charge rounds a hold of {@code ticksHeld} has built up. */
-	public static int chargeRounds(int ticksHeld) {
-		if (ticksHeld < CHARGE_FIRST_ROUND) return 0;
-		return Math.min(CHARGE_MAX_ROUNDS, 1 + (ticksHeld - CHARGE_FIRST_ROUND) / CHARGE_ROUND_INTERVAL);
+	/**
+	 * How many Charge rounds a hold of {@code ticksHeld} has built up. {@code chargeSpeed} is how
+	 * many times faster than normal they load (Charge's ultimate; see SkillTree).
+	 */
+	public static int chargeRounds(float chargeSpeed, int ticksHeld) {
+		float charged = ticksHeld * chargeSpeed;
+		if (charged < CHARGE_FIRST_ROUND) return 0;
+		return Math.min(CHARGE_MAX_ROUNDS, 1 + (int) ((charged - CHARGE_FIRST_ROUND) / CHARGE_ROUND_INTERVAL));
 	}
 
-	/** True on the exact tick another Charge round becomes ready. */
-	public static boolean isChargeRoundThreshold(int ticksHeld) {
-		int sinceFirst = ticksHeld - CHARGE_FIRST_ROUND;
-		return sinceFirst >= 0 && sinceFirst % CHARGE_ROUND_INTERVAL == 0
-				&& sinceFirst <= CHARGE_ROUND_INTERVAL * (CHARGE_MAX_ROUNDS - 1);
+	/** True on the tick another Charge round becomes ready. */
+	public static boolean isChargeRoundThreshold(float chargeSpeed, int ticksHeld) {
+		return chargeRounds(chargeSpeed, ticksHeld) > chargeRounds(chargeSpeed, ticksHeld - 1);
 	}
 
 	/**
-	 * Shots a full magazine gives in this form (the HUD ring shows one segment per shot):
-	 * Grip 13, Shatter 5, Spin 32, Pierce 3, Charge 4. The last shot is allowed even if it
-	 * costs more than what's left, hence the round-up.
+	 * Shots a full magazine gives in this form (the HUD ring shows one segment per shot): Grip 13,
+	 * Shatter 5, Spin 32, Pierce 2, Charge 3 with the base 100 ammo. The last shot is allowed even
+	 * if it costs more than what's left, hence the round-up; without overheating it isn't, so the
+	 * count rounds down.
 	 */
-	public static int shotsPerFullAmmo(WeaponForm form) {
-		return Math.max(1, (int) Math.ceil(PowerConfig.MAX_AMMO / form.ammoCost - 1.0E-4));
+	public static int shotsPerFullAmmo(Player player, WeaponForm form) {
+		float shots = SkillTree.maxAmmo(player) / SkillTree.ammoCost(player, form);
+		return Math.max(1, SkillTree.overheats(player)
+				? (int) Math.ceil(shots - 1.0E-4)
+				: (int) Math.floor(shots + 1.0E-3));
 	}
 
-	/** How many charge stages the HUD shows: Pierce has one, Charge one per round. */
-	public static int chargeStages(WeaponForm form) {
+	/** How many charge stages the HUD shows: Pierce has one (none with its ultimate), Charge one per round. */
+	public static int chargeStages(Player player, WeaponForm form) {
+		if (SkillTree.fireMode(player, form) != WeaponForm.FireMode.CHARGED) return 0;
 		return switch (form) {
 			case PIERCE -> 1;
 			case CHARGE -> CHARGE_MAX_ROUNDS;
@@ -100,28 +112,20 @@ public class ServiceWeaponItem extends Item {
 	}
 
 	/** 0..1 fill of charge stage {@code stage} after holding the trigger for {@code ticksHeld}. */
-	public static float chargeStageFill(WeaponForm form, int stage, float ticksHeld) {
+	public static float chargeStageFill(Player player, WeaponForm form, int stage, float ticksHeld) {
 		float start;
 		float length;
 		if (form == WeaponForm.PIERCE) {
 			start = 0;
 			length = form.cooldown;
 		} else if (form == WeaponForm.CHARGE) {
+			ticksHeld *= SkillTree.chargeSpeedMultiplier(player);
 			start = stage == 0 ? 0 : CHARGE_FIRST_ROUND + (stage - 1) * CHARGE_ROUND_INTERVAL;
 			length = stage == 0 ? CHARGE_FIRST_ROUND : CHARGE_ROUND_INTERVAL;
 		} else {
 			return 0f;
 		}
 		return Math.max(0f, Math.min(1f, (ticksHeld - start) / length));
-	}
-
-	/** 0..1 charge progress for the HUD. */
-	public static float chargeProgress(WeaponForm form, int ticksHeld) {
-		return switch (form) {
-			case PIERCE -> Math.min(1f, ticksHeld / (float) form.cooldown);
-			case CHARGE -> Math.min(1f, ticksHeld / (float) (CHARGE_FIRST_ROUND + CHARGE_ROUND_INTERVAL * (CHARGE_MAX_ROUNDS - 1)));
-			default -> 0f;
-		};
 	}
 
 	// ---- Item behaviour: right-click = aim -----------------------------------

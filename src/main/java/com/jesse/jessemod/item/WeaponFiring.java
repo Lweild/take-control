@@ -10,6 +10,7 @@ import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.Targeting;
 import com.jesse.jessemod.power.WeaponForm;
+import com.jesse.jessemod.skill.SkillTree;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.server.level.ServerLevel;
@@ -35,6 +36,11 @@ import java.util.Map;
  *   <li>Pierce / Charge: charge while held, fire on release</li>
  * </ul>
  * Aiming (right-click, i.e. "using" the item) tightens the spread.
+ * <p>
+ * Weapon skills change the numbers (damage, ammo, overheating) and, with the ultimate, some
+ * behaviour: Grip refunds a shot that hits, Shatter fires 15 more pellets, Spin fires twice as
+ * fast for a quarter of the ammo, Pierce fires on click (once a second), and Charge rounds load,
+ * fly and blast bigger (see {@link SkillTree}).
  */
 public final class WeaponFiring {
 	private WeaponFiring() {}
@@ -56,14 +62,14 @@ public final class WeaponFiring {
 			state.triggerHeld = true;
 			state.triggerTicks = 0;
 			state.triggerForm = form;
-			switch (form.mode) {
+			switch (SkillTree.fireMode(player, form)) {
 				case SEMI -> tryFireSemi(level, player, state, stack, form);
 				case AUTO -> tryFireAuto(level, player, state, form);
 				case CHARGED -> playAt(player, SoundEvents.BEACON_AMBIENT, 0.5f, 1.6f);
 			}
 		} else if (state.triggerHeld) {
 			state.triggerHeld = false;
-			if (form.mode == WeaponForm.FireMode.CHARGED && form == state.triggerForm) {
+			if (SkillTree.fireMode(player, form) == WeaponForm.FireMode.CHARGED && form == state.triggerForm) {
 				releaseCharged(level, player, state, stack, form, state.triggerTicks);
 			}
 		}
@@ -81,13 +87,14 @@ public final class WeaponFiring {
 		}
 		WeaponForm form = state.triggerForm;
 		ServerLevel level = player.level();
+		WeaponForm.FireMode mode = SkillTree.fireMode(player, form);
 		// Charged forms only start building charge once the previous shot's recovery is over,
 		// so a charge the HUD shows (which mirrors this rule) is never silently dropped.
-		if (form.mode != WeaponForm.FireMode.CHARGED || state.fireCooldown == 0) {
+		if (mode != WeaponForm.FireMode.CHARGED || state.fireCooldown == 0) {
 			state.triggerTicks++;
 		}
 
-		switch (form.mode) {
+		switch (mode) {
 			case SEMI -> tryFireSemi(level, player, state, stack, form);
 			case AUTO -> tryFireAuto(level, player, state, form);
 			case CHARGED -> chargeFeedback(player, form, state.triggerTicks);
@@ -98,25 +105,33 @@ public final class WeaponFiring {
 
 	private static void tryFireSemi(ServerLevel level, ServerPlayer player, PowerState state, ItemStack stack, WeaponForm form) {
 		if (state.fireCooldown > 0) return;
-		if (PowerManager.trySpendAmmo(player, state, form.ammoCost)) {
-			fireHitscan(level, player, form);
+		float cost = SkillTree.ammoCost(player, form);
+		boolean wasOverheated = state.overheated;
+		if (PowerManager.trySpendAmmo(player, state, cost)) {
+			boolean hit = fireHitscan(level, player, form);
+			if (hit && form == WeaponForm.GRIP && SkillTree.hasUltimate(player) && !player.isCreative()) {
+				// Grip's ultimate: a shot that hits costs nothing.
+				PowerManager.refundAmmo(player, state, cost);
+				if (!wasOverheated) state.overheated = false; // this shot emptied it, but it came right back
+			}
 		}
-		state.fireCooldown = form.cooldown;
+		state.fireCooldown = SkillTree.fireCooldown(player, form);
 	}
 
 	private static void tryFireAuto(ServerLevel level, ServerPlayer player, PowerState state, WeaponForm form) {
 		if (state.fireCooldown > 0) return;
-		state.fireCooldown = form.cooldown;
-		if (PowerManager.trySpendAmmo(player, state, form.ammoCost)) {
+		state.fireCooldown = SkillTree.fireCooldown(player, form);
+		if (PowerManager.trySpendAmmo(player, state, SkillTree.ammoCost(player, form))) {
 			fireHitscan(level, player, form);
 		}
 	}
 
 	private static void chargeFeedback(ServerPlayer player, WeaponForm form, int ticks) {
+		float speed = SkillTree.chargeSpeedMultiplier(player);
 		if (form == WeaponForm.PIERCE && ticks == form.cooldown) {
 			playAt(player, SoundEvents.BEACON_POWER_SELECT, 0.6f, 1.9f);
-		} else if (form == WeaponForm.CHARGE && ServiceWeaponItem.isChargeRoundThreshold(ticks)) {
-			playAt(player, SoundEvents.RESPAWN_ANCHOR_CHARGE, 0.4f, 1.2f + 0.25f * ServiceWeaponItem.chargeRounds(ticks));
+		} else if (form == WeaponForm.CHARGE && ServiceWeaponItem.isChargeRoundThreshold(speed, ticks)) {
+			playAt(player, SoundEvents.RESPAWN_ANCHOR_CHARGE, 0.4f, 1.2f + 0.25f * ServiceWeaponItem.chargeRounds(speed, ticks));
 		}
 	}
 
@@ -126,15 +141,16 @@ public final class WeaponFiring {
 		// Press/release packets aren't phase-locked to server ticks, so the server can count one
 		// tick fewer than the client's HUD did; give that one tick back.
 		int effective = ticks + ServiceWeaponItem.CHARGE_TOLERANCE_TICKS;
+		float cost = SkillTree.ammoCost(player, form);
 		if (form == WeaponForm.PIERCE) {
-			if (effective >= form.cooldown && PowerManager.trySpendAmmo(player, state, form.ammoCost)) {
+			if (effective >= form.cooldown && PowerManager.trySpendAmmo(player, state, cost)) {
 				fireHitscan(level, player, form);
 				state.fireCooldown = ServiceWeaponItem.recoveryTicks(form);
 			}
 		} else if (form == WeaponForm.CHARGE) {
 			int fired = 0;
-			for (int i = 0; i < ServiceWeaponItem.chargeRounds(effective); i++) {
-				if (!PowerManager.trySpendAmmo(player, state, form.ammoCost)) break;
+			for (int i = 0; i < ServiceWeaponItem.chargeRounds(SkillTree.chargeSpeedMultiplier(player), effective); i++) {
+				if (!PowerManager.trySpendAmmo(player, state, cost)) break;
 				fired++;
 			}
 			if (fired > 0) {
@@ -150,24 +166,27 @@ public final class WeaponFiring {
 		return player.isUsingItem() && player.getUseItem().getItem() instanceof ServiceWeaponItem;
 	}
 
-	private static void fireHitscan(ServerLevel level, ServerPlayer player, WeaponForm form) {
+	/** Fires one shot of a hitscan form; true if it hit something. */
+	private static boolean fireHitscan(ServerLevel level, ServerPlayer player, WeaponForm form) {
 		Vec3 eye = player.getEyePosition();
 		Vec3 look = player.getViewVector(1f);
 		Vec3 muzzle = Hitscan.muzzle(player);
 		boolean pierce = form == WeaponForm.PIERCE;
-		double spread = form.spread * (isAiming(player) ? PowerConfig.AIM_SPREAD_MULTIPLIER : 1.0);
+		double spread = SkillTree.spread(player, form) * (isAiming(player) ? PowerConfig.AIM_SPREAD_MULTIPLIER : 1.0);
+		float baseDamage = form.damage * SkillTree.weaponDamageMultiplier(player, form);
 
 		// Sum pellet damage per entity so a Shatter blast lands as one big hit. Headshots count per
 		// pellet: only the pellets that hit the head get the bonus.
 		Map<Entity, Float> damage = new HashMap<>();
 		Map<Entity, Vec3> headshots = new HashMap<>();
-		for (int i = 0; i < form.pellets; i++) {
+		int pellets = SkillTree.pellets(player, form);
+		for (int i = 0; i < pellets; i++) {
 			Vec3 dir = Hitscan.spread(look, spread, player.getRandom());
 			// Pierce: passes through up to 8 entities and 3 blocks of cover, with no damage falloff.
 			Hitscan.Result result = Hitscan.trace(level, player, eye, dir, form.range, pierce ? 8 : 1, pierce ? 3 : 0);
 			for (Hitscan.EntityHit hit : result.hits()) {
 				float head = hit.headshot() ? PowerConfig.HEADSHOT_MULTIPLIER : 1f;
-				damage.merge(hit.entity(), form.damage * falloff(form, hit.distance()) * head, Float::sum);
+				damage.merge(hit.entity(), baseDamage * falloff(form, hit.distance()) * head, Float::sum);
 				if (hit.headshot()) headshots.putIfAbsent(hit.entity(), hit.point());
 			}
 			Hitscan.trail(level, pierce ? ParticleTypes.END_ROD : ParticleTypes.ELECTRIC_SPARK, muzzle, result.end(), pierce ? 0.5 : 1.4);
@@ -191,6 +210,7 @@ public final class WeaponFiring {
 			case PIERCE -> playAt(player, SoundEvents.WARDEN_SONIC_BOOM, 0.35f, 2.0f);
 			default -> {}
 		}
+		return !damage.isEmpty();
 	}
 
 	/** A burst of sparks on each head hit, and vanilla's arrow "ding" for the shooter only. */
@@ -212,13 +232,17 @@ public final class WeaponFiring {
 		LivingEntity target = Targeting.findTarget(player, form.range, isAiming(player) ? 8.0 : 15.0);
 		Vec3 look = player.getViewVector(1f);
 		Vec3 muzzle = Hitscan.muzzle(player);
-		float radius = PowerConfig.CHARGE_BLAST_RADIUS[Math.min(rounds, PowerConfig.CHARGE_BLAST_RADIUS.length) - 1];
+		float radius = PowerConfig.CHARGE_BLAST_RADIUS[Math.min(rounds, PowerConfig.CHARGE_BLAST_RADIUS.length) - 1]
+				* SkillTree.chargeBlastRadiusMultiplier(player);
+		float damageMultiplier = SkillTree.weaponDamageMultiplier(player, form);
+		float speed = SkillTree.chargeSpeedMultiplier(player);
 		for (int i = 0; i < rounds; i++) {
 			// Fan multiple rounds out slightly; homing pulls them back together.
 			double offset = (i - (rounds - 1) / 2.0) * 0.12;
 			Vec3 side = new Vec3(-look.z, 0, look.x).normalize().scale(offset);
 			Vec3 dir = look.add(side).add(0, 0.04 * i, 0).normalize();
-			level.addFreshEntity(ChargeRoundEntity.create(level, player, muzzle, dir, target, form.damage, radius));
+			level.addFreshEntity(ChargeRoundEntity.create(level, player, muzzle, dir, target,
+					form.damage * damageMultiplier, PowerConfig.CHARGE_BLAST_DAMAGE * damageMultiplier, radius, speed));
 		}
 		playAt(player, SoundEvents.BLAZE_SHOOT, 0.8f, 1.2f);
 	}

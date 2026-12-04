@@ -8,7 +8,7 @@ import net.minecraft.world.level.block.Block;
 
 /**
  * Data-driven lists (see data/jessemod/tags/...). Add entries there, or in a
- * data pack, to make more blocks or mobs count as "dense" for Launch.
+ * data pack, to make more blocks or mobs count as "dense" for Launch, or more projectiles catchable.
  */
 public final class ModTags {
 	private ModTags() {}
@@ -18,4 +18,7 @@ public final class ModTags {
 
 	/** Heavy creatures whose bodies hit much harder when launched. */
 	public static final TagKey<EntityType<?>> DENSE_MOBS = TagKey.create(Registries.ENTITY_TYPE, JesseMod.id("dense_launchables"));
+
+	/** Projectiles Launch can catch out of the air (with the Catch skill). */
+	public static final TagKey<EntityType<?>> LAUNCHABLE_PROJECTILES = TagKey.create(Registries.ENTITY_TYPE, JesseMod.id("launchable_projectiles"));
 }

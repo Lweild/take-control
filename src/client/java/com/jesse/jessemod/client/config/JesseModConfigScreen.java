@@ -84,7 +84,6 @@ public final class JesseModConfigScreen {
 		doubleField(abilities, eb, "launch_range", edit.launchGrabRange, def.launchGrabRange, 2.0, 64.0, v -> edit.launchGrabRange = v);
 
 		floatField(abilities, eb, "seize_cost", edit.seizeCost, def.seizeCost, 0f, PowerConfig.MAX_ENERGY, v -> edit.seizeCost = v);
-		floatField(abilities, eb, "seize_health", edit.seizeHealthPercent, def.seizeHealthPercent, 0f, 100f, v -> edit.seizeHealthPercent = v);
 		abilities.addEntry(eb.startIntField(Component.translatable("config.jessemod.seize_max_allies"), edit.seizeMaxAllies)
 				.setDefaultValue(def.seizeMaxAllies).setMin(0).setMax(64)
 				.setTooltip(Component.translatable("config.jessemod.seize_max_allies.tooltip"))
@@ -94,14 +93,12 @@ public final class JesseModConfigScreen {
 		floatField(abilities, eb, "seize_combat_timeout", edit.seizeCombatTimeoutSeconds, def.seizeCombatTimeoutSeconds, 0f, 60f, v -> edit.seizeCombatTimeoutSeconds = v);
 
 		floatField(abilities, eb, "evade_cost", edit.evadeCost, def.evadeCost, 0f, PowerConfig.MAX_ENERGY, v -> edit.evadeCost = v);
-		doubleField(abilities, eb, "evade_distance", edit.evadeDistance, def.evadeDistance, 1.0, 32.0, v -> edit.evadeDistance = v);
 		floatField(abilities, eb, "evade_cooldown", edit.evadeCooldownSeconds, def.evadeCooldownSeconds, 0f, 30f, v -> edit.evadeCooldownSeconds = v);
 		floatField(abilities, eb, "parry_window", edit.parryWindowSeconds, def.parryWindowSeconds, 0.05f, 5f, v -> edit.parryWindowSeconds = v);
 
 		// ---- Shield ---------------------------------------------------------------
 		ConfigCategory shield = builder.getOrCreateCategory(Component.translatable("config.jessemod.category.shield"));
 		floatField(shield, eb, "shield_cost", edit.shieldCost, def.shieldCost, 0f, PowerConfig.MAX_ENERGY, v -> edit.shieldCost = v);
-		floatField(shield, eb, "shield_durability", edit.shieldDurability, def.shieldDurability, 1f, 1000f, v -> edit.shieldDurability = v);
 
 		// ---- Levitate -------------------------------------------------------------
 		ConfigCategory levitate = builder.getOrCreateCategory(Component.translatable("config.jessemod.category.levitate"));

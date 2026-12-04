@@ -13,7 +13,9 @@ import com.jesse.jessemod.registry.ModAttachments;
 import com.jesse.jessemod.registry.ModComponents;
 import com.jesse.jessemod.registry.ModEntities;
 import com.jesse.jessemod.registry.ModItems;
+import com.jesse.jessemod.skill.SkillManager;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -53,6 +55,9 @@ public class JesseMod implements ModInitializer {
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register(EvadeAbility::allowDamage);
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register(ShieldAbility::allowDamage);
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> ShieldAbility.onDeath(entity));
+		// Skill tree effects outside the power code: food on hostile kills, attribute bonuses after respawn.
+		ServerLivingEntityEvents.AFTER_DEATH.register(SkillManager::onDeath);
+		ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> SkillManager.onRespawn(newPlayer, alive));
 		// No melee under the shield (mining still works).
 		AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) ->
 				ShieldAbility.refuseIfShielded(player) ? InteractionResult.FAIL : InteractionResult.PASS);

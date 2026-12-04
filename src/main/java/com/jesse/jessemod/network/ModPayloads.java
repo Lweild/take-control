@@ -163,6 +163,29 @@ public final class ModPayloads {
 		}
 	}
 
+	/** Skill tree screen: spend one ability point on this node (SkillNode ordinal). */
+	public record SpendSkillPoint(int node) implements CustomPacketPayload {
+		public static final Type<SpendSkillPoint> TYPE = payloadType("spend_skill_point");
+		public static final StreamCodec<RegistryFriendlyByteBuf, SpendSkillPoint> CODEC =
+				StreamCodec.composite(ByteBufCodecs.VAR_INT, SpendSkillPoint::node, SpendSkillPoint::new);
+
+		@Override
+		public Type<SpendSkillPoint> type() {
+			return TYPE;
+		}
+	}
+
+	/** Skill tree screen's Reset button: every spent point back. */
+	public record ResetSkills() implements CustomPacketPayload {
+		public static final Type<ResetSkills> TYPE = payloadType("reset_skills");
+		public static final StreamCodec<RegistryFriendlyByteBuf, ResetSkills> CODEC = StreamCodec.unit(new ResetSkills());
+
+		@Override
+		public Type<ResetSkills> type() {
+			return TYPE;
+		}
+	}
+
 	/** Server -> client on join: the server's tunable values (JesseModConfig JSON), so HUD and prediction match. */
 	public record ConfigSync(String json) implements CustomPacketPayload {
 		public static final Type<ConfigSync> TYPE = payloadType("config_sync");

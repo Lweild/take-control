@@ -1,7 +1,6 @@
 package com.jesse.jessemod.client;
 
 import com.jesse.jessemod.ability.ShieldAbility;
-import com.jesse.jessemod.power.PowerConfig;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -131,7 +130,7 @@ public final class ShieldClient {
 		float partial = delta.getGameTimeDeltaPartialTick(true);
 		int x = (g.guiWidth() - BAR_WIDTH) / 2;
 		int y = g.guiHeight() - 24 - BAR_HEIGHT;
-		float frac = PowerConfig.SHIELD_DURABILITY > 0f ? Mth.clamp(left / PowerConfig.SHIELD_DURABILITY, 0f, 1f) : 0f;
+		float frac = ShieldAbility.fraction(mc.player);
 		float flash = flash(mc.player, partial);
 		// Under a quarter left the bar pulses, so a nearly broken shield is hard to miss.
 		float pulse = frac < 0.25f ? 0.5f + 0.5f * Mth.sin((mc.player.tickCount + partial) * 0.6f) : 0f;
@@ -170,7 +169,7 @@ public final class ShieldClient {
 		Minecraft mc = Minecraft.getInstance();
 		float left = shownDurability();
 		if (left <= 0f || !mc.options.getCameraType().isFirstPerson()) return;
-		float frac = PowerConfig.SHIELD_DURABILITY > 0f ? Mth.clamp(left / PowerConfig.SHIELD_DURABILITY, 0f, 1f) : 0f;
+		float frac = ShieldAbility.fraction(mc.player);
 		float flash = flash(mc.player, delta.getGameTimeDeltaPartialTick(true));
 		int alpha = Math.round(255 * Mth.clamp(0.14f + 0.12f * frac + 0.35f * flash, 0f, 1f));
 		int edge = (alpha << 24) | EDGE_RGB;

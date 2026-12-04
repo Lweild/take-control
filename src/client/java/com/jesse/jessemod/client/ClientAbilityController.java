@@ -7,6 +7,7 @@ import com.jesse.jessemod.network.ModPayloads;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
+import com.jesse.jessemod.skill.SkillTree;
 import com.jesse.jessemod.power.Targeting;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
@@ -39,7 +40,7 @@ public final class ClientAbilityController {
 
 	private static BlockPos highlightedBlock;
 	private static LivingEntity highlightedMob;
-	private static Entity highlightedArrow;
+	private static Entity highlightedProjectile;
 	private static List<LivingEntity> glowTargets = List.of();
 	private static LivingEntity seizeCandidate;
 	private static boolean seizeReady;
@@ -55,9 +56,9 @@ public final class ClientAbilityController {
 		return highlightedMob;
 	}
 
-	/** The arrow Launch would grab right now (outlined), or null. Wins over mobs and blocks. */
-	public static Entity highlightedArrow() {
-		return highlightedArrow;
+	/** The projectile Launch would grab right now (outlined), or null. Wins over mobs and blocks. */
+	public static Entity highlightedProjectile() {
+		return highlightedProjectile;
 	}
 
 	/** Mobs the held objects will be thrown at, primary first. They glow. */
@@ -97,7 +98,7 @@ public final class ClientAbilityController {
 		if (player == null || level == null) {
 			highlightedBlock = null;
 			highlightedMob = null;
-			highlightedArrow = null;
+			highlightedProjectile = null;
 			glowTargets = List.of();
 			seizeCandidate = null;
 			pendingAddClicks = 0;
@@ -111,8 +112,8 @@ public final class ClientAbilityController {
 
 		// END_CLIENT_TICK runs inside vanilla's per-tick gizmo collection, so this
 		// outline is drawn every frame until the next tick replaces it.
-		if (highlightedArrow != null) {
-			Gizmos.cuboid(highlightedArrow.getBoundingBox().inflate(0.1), LAUNCH_HIGHLIGHT);
+		if (highlightedProjectile != null) {
+			Gizmos.cuboid(highlightedProjectile.getBoundingBox().inflate(0.1), LAUNCH_HIGHLIGHT);
 		} else if (highlightedMob != null) {
 			Gizmos.cuboid(highlightedMob.getBoundingBox().inflate(0.05), LAUNCH_HIGHLIGHT);
 		} else if (highlightedBlock != null) {
@@ -124,24 +125,24 @@ public final class ClientAbilityController {
 
 	private static void updateTargets(Minecraft mc, LocalPlayer player, ClientLevel level) {
 		int held = ClientPowerState.heldCount;
-		boolean canAffordLaunch = player.isCreative() || ClientPowerState.energy >= PowerConfig.LAUNCH_COST;
+		boolean canAffordLaunch = player.isCreative() || ClientPowerState.energy >= SkillTree.launchCost(player);
 		// Sneak turns Launch into "take a block from the hotbar", so nothing in the world is outlined.
 		// Under the shield there's nothing to grab, throw at or seize.
 		boolean shielded = ShieldAbility.isShielded(player);
 		boolean canGrabMore = held < Unlocks.maxHeld(player) && canAffordLaunch && !player.isSpectator()
 				&& !mc.options.keyShift.isDown() && !shielded;
 
-		// Priority: an arrow, then a weakened mob in front of you, then blocks.
-		highlightedArrow = canGrabMore ? LaunchAbility.findArrow(player) : null;
+		// Priority: a projectile in flight, then a weakened mob in front of you, then blocks.
+		highlightedProjectile = canGrabMore ? LaunchAbility.findProjectile(player) : null;
 		LivingEntity mob = null;
-		if (canGrabMore && highlightedArrow == null) {
+		if (canGrabMore && highlightedProjectile == null) {
 			// Crosshair on any part of its hitbox first; a small cone as a forgiving fallback.
 			LivingEntity aimed = Targeting.findUnderCrosshair(player, PowerConfig.LAUNCH_GRAB_RANGE);
 			if (aimed == null) aimed = Targeting.findTarget(player, PowerConfig.LAUNCH_GRAB_RANGE, 5.0);
 			if (aimed != null && LaunchAbility.isPickableMob(player, aimed)) mob = aimed;
 		}
 		highlightedMob = mob;
-		highlightedBlock = canGrabMore && mob == null && highlightedArrow == null ? findLaunchableBlock(player, level) : null;
+		highlightedBlock = canGrabMore && mob == null && highlightedProjectile == null ? findLaunchableBlock(player, level) : null;
 
 		glowTargets = held > 0 && !shielded
 				? Targeting.findTargets(player, PowerConfig.LAUNCH_TARGET_RANGE, PowerConfig.LAUNCH_TARGET_CONE_DEG,
@@ -158,7 +159,7 @@ public final class ClientAbilityController {
 		if (candidate != null && candidate.distanceTo(player) > PowerConfig.SEIZE_RANGE) candidate = null;
 		boolean seizeLocked = !Unlocks.has(player, Unlock.SEIZE); // no prompt for a power you don't have
 		seizeCandidate = shielded || seizeLocked ? null : candidate;
-		seizeReady = !shielded && !seizeLocked && candidate instanceof Mob seizable && SeizeAbility.isWeakEnough(seizable);
+		seizeReady = !shielded && !seizeLocked && candidate instanceof Mob seizable && SeizeAbility.isWeakEnough(player, seizable);
 	}
 
 	/**
@@ -204,8 +205,8 @@ public final class ClientAbilityController {
 	// ---- Keys -----------------------------------------------------------------
 
 	private static void sendGrab() {
-		if (highlightedArrow != null) {
-			ClientPlayNetworking.send(new ModPayloads.LaunchGrab(BlockPos.ZERO, highlightedArrow.getId()));
+		if (highlightedProjectile != null) {
+			ClientPlayNetworking.send(new ModPayloads.LaunchGrab(BlockPos.ZERO, highlightedProjectile.getId()));
 		} else if (highlightedMob != null) {
 			ClientPlayNetworking.send(new ModPayloads.LaunchGrab(BlockPos.ZERO, highlightedMob.getId()));
 		} else if (highlightedBlock != null) {
@@ -215,6 +216,10 @@ public final class ClientAbilityController {
 
 	private static void handleKeys(Minecraft mc, LocalPlayer player) {
 		// Switch Form (tap = cycle, hold = wheel) is handled by ClientFormWheel.
+
+		while (ModKeyMappings.SKILL_TREE.consumeClick()) {
+			if (mc.gui.screen() == null) mc.gui.setScreen(new SkillTreeScreen());
+		}
 
 		boolean sneaking = mc.options.keyShift.isDown();
 		int held = ClientPowerState.heldCount;
@@ -235,8 +240,8 @@ public final class ClientAbilityController {
 		// Right-click while holding something: add another object (max 3); with Sneak, from the hotbar.
 		if (pendingAddClicks > 0) {
 			if (ClientPowerState.isHoldingBlock() && !roomForMore && held < PowerConfig.LAUNCH_MAX_HELD) {
-				// Full only because Hold 2 / Hold 3 is locked: say so instead of ignoring the click.
-				Unlocks.refuseIfLocked(player, held < 2 ? Unlock.LAUNCH_HOLD_2 : Unlock.LAUNCH_HOLD_3);
+				// Full only because holding 3 is locked: say so instead of ignoring the click.
+				Unlocks.refuseIfLocked(player, Unlock.LAUNCH_HOLD_3);
 			} else if (ClientPowerState.isHoldingBlock() && roomForMore && !ShieldAbility.refuseIfShielded(player)) {
 				if (sneaking) {
 					if (!Unlocks.refuseIfLocked(player, Unlock.LAUNCH_INVENTORY)) {

@@ -5,6 +5,7 @@ import com.jesse.jessemod.item.ServiceWeaponItem;
 import com.jesse.jessemod.network.ModPayloads;
 import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
+import com.jesse.jessemod.skill.SkillTree;
 import com.jesse.jessemod.power.WeaponForm;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
@@ -68,8 +69,8 @@ public final class ClientWeaponController {
 			// A form switch ends the hold (the server drops it too); a fresh press starts below.
 			if (!armed || !buttonDown || form != pressForm) {
 				// The server drops a shot interrupted by a form switch or the shield: predict no recovery.
-				release(form != pressForm || shielded);
-			} else if (pressForm.mode != WeaponForm.FireMode.CHARGED || recovery == 0) {
+				release(player, form != pressForm || shielded);
+			} else if (SkillTree.fireMode(player, pressForm) != WeaponForm.FireMode.CHARGED || recovery == 0) {
 				triggerTicks++;
 			}
 		}
@@ -80,24 +81,25 @@ public final class ClientWeaponController {
 			pressForm = form;
 			ClientPlayNetworking.send(new ModPayloads.Trigger(true));
 			// A click shorter than a tick still fires: press and release go out together.
-			if (!buttonDown) release(false);
+			if (!buttonDown) release(player, false);
 		}
 		pendingClicks = 0;
 	}
 
-	private static void release(boolean formChanged) {
+	private static void release(LocalPlayer player, boolean formChanged) {
 		triggerHeld = false;
 		ClientPlayNetworking.send(new ModPayloads.Trigger(false));
 		// Predict the server's recovery when this release actually fires a charged shot.
-		if (!formChanged && pressForm.mode == WeaponForm.FireMode.CHARGED && recovery == 0
-				&& wouldFire(pressForm, triggerTicks)) {
+		if (!formChanged && SkillTree.fireMode(player, pressForm) == WeaponForm.FireMode.CHARGED && recovery == 0
+				&& wouldFire(player, pressForm, triggerTicks)) {
 			recovery = ServiceWeaponItem.recoveryTicks(pressForm);
 		}
 	}
 
-	private static boolean wouldFire(WeaponForm form, int ticks) {
-		if (ServiceWeaponItem.shotsAvailable(form, ClientPowerState.ammo, ClientPowerState.overheated) == 0) return false;
-		return form == WeaponForm.PIERCE ? ticks >= form.cooldown : ServiceWeaponItem.chargeRounds(ticks) > 0;
+	private static boolean wouldFire(LocalPlayer player, WeaponForm form, int ticks) {
+		if (ServiceWeaponItem.shotsAvailable(player, form, ClientPowerState.ammo, ClientPowerState.overheated) == 0) return false;
+		return form == WeaponForm.PIERCE ? ticks >= form.cooldown
+				: ServiceWeaponItem.chargeRounds(SkillTree.chargeSpeedMultiplier(player), ticks) > 0;
 	}
 
 	public static void reset() {

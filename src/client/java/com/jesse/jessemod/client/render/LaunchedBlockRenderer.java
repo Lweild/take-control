@@ -29,7 +29,8 @@ import java.util.WeakHashMap;
  *   <li>Block: exactly like a vanilla falling block (delegated to {@link FallingBlockRenderer}).</li>
  *   <li>Body: a client-only "dummy" of the dead mob's type, drawn by that mob's own
  *       vanilla renderer and laid flat, so any mob (even modded ones) looks right.</li>
- *   <li>Arrow: the same dummy trick with the arrow's renderer, pointed along its heading.</li>
+ *   <li>Caught projectile (arrow, fireball...): the same dummy trick with the projectile's own
+ *       renderer, pointed along its heading.</li>
  * </ul>
  * Held objects wobble gently; thrown ones tumble.
  */
@@ -52,8 +53,8 @@ public class LaunchedBlockRenderer extends EntityRenderer<LaunchedBlockEntity, L
 		public EntityRenderState bodyState;
 		public EntityRenderer<?, ?> bodyRenderer;
 		public float bodyHeight;
-		/** An arrow: drawn pointing along its heading, without tumbling. */
-		public boolean arrow;
+		/** A caught projectile: drawn pointing along its heading, without tumbling. */
+		public boolean projectile;
 	}
 
 	@Override
@@ -67,7 +68,7 @@ public class LaunchedBlockRenderer extends EntityRenderer<LaunchedBlockEntity, L
 		state.launched = entity.isLaunched();
 		state.bodyState = null;
 		state.bodyRenderer = null;
-		state.arrow = entity.isArrow();
+		state.projectile = entity.isProjectile();
 
 		EntityType<?> bodyType = entity.getBodyType();
 		if (bodyType != null) {
@@ -97,11 +98,11 @@ public class LaunchedBlockRenderer extends EntityRenderer<LaunchedBlockEntity, L
 
 	private void extractBody(LaunchedBlockEntity entity, Entity dummy, State state, float partialTick) {
 		// Put the dummy exactly where our entity is this frame, facing a fixed way
-		// (arrows: along their flight once thrown, where the owner looks while held).
+		// (projectiles: along their flight once thrown, where the owner looks while held).
 		Vec3 pos = entity.getPosition(partialTick);
 		float yaw = entity.getYRot();
 		float pitch = 0f;
-		if (entity.isArrow()) {
+		if (entity.isProjectile()) {
 			Entity owner = entity.level().getEntity(entity.getOwnerId());
 			Vec3 dir = entity.isHeld() && owner != null ? owner.getViewVector(partialTick) : entity.getDeltaMovement();
 			if (dir.lengthSqr() > 1.0E-6) {
@@ -132,8 +133,8 @@ public class LaunchedBlockRenderer extends EntityRenderer<LaunchedBlockEntity, L
 		float pivot = body ? state.bodyHeight * 0.5f : 0.5f;
 
 		poseStack.pushPose();
-		if (state.arrow) {
-			// Vanilla draws an arrow centred on its position; ours sits at the object's base.
+		if (state.projectile) {
+			// Vanilla draws a projectile centred on its position; ours sits at the object's base.
 			poseStack.translate(0, pivot, 0);
 			((EntityRenderer) state.bodyRenderer).submit(state.bodyState, poseStack, collector, camera);
 			poseStack.popPose();

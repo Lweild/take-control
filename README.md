@@ -16,14 +16,15 @@ prompts always show your real key.
 | Fire Service Weapon | Left-click | Grip/Shatter: shoot per click (hold to repeat) · Spin: hold to fire · Pierce/Charge: hold to charge, release to fire. Never mines or punches while the weapon is in your main hand |
 | Aim | Right-click (hold) | Zoom in and tighten the spread (60% less); slower movement, no sprint. You can fire while aiming |
 | Switch Weapon Form | `Z` | **Hold** to open the form wheel: move the mouse toward a form (the camera stays still) and release to switch to it; release without pointing to cancel. **Tap** to cycle Grip → Shatter → Spin → Pierce → Charge (Sneak + tap to go backwards). Works with the weapon in either hand; you can't fire while the wheel is open |
-| Launch | `R` | Empty-handed: pick up the **outlined** object: a nearby **arrow** first, else the body of a mob at ≤25% health, else a block. While holding: throw everything at the **glowing** mob(s), or straight ahead if none |
-| Launch from inventory | Sneak + `R` | Take one block from your **offhand**, or else from the **hotbar**: the nearest block to the right of the Service Weapon, or if there's none, the nearest to its left. Food, tools and other items are never taken, nor blocks outside the hotbar. Works while holding objects too (up to 3) |
-| Add to Launch | Right-click (while holding) | Pick up another outlined arrow / weakened mob / block, up to 3 objects; Sneak + right-click takes one from the inventory instead. (Right-click only does this while you're holding something; otherwise it aims as normal) |
-| Cancel Launch | `V` | World blocks fly back and are placed where they came from (or just above, if that spot is now taken). Inventory blocks fly back into your inventory. Arrows drop as an arrow item (if they could have been picked up). Bodies vanish: the mob is already dead. Energy is refunded |
+| Launch | `R` | Empty-handed: pick up the **outlined** object: a nearby **projectile** first (arrow, fireball...; needs the Catch skill), else the body of a mob at ≤25% health (needs Launch Mastery), else a block. While holding: throw everything at the **glowing** mob(s), or straight ahead if none |
+| Launch from inventory | Sneak + `R` | (Needs Heavy Launch.) Take one block from your **offhand**, or else from the **hotbar**: the nearest block to the right of the Service Weapon, or if there's none, the nearest to its left. Food, tools and other items are never taken, nor blocks outside the hotbar. Works while holding objects too |
+| Add to Launch | Right-click (while holding) | Pick up another outlined projectile / weakened mob / block, up to 3 objects (needs Launch Mastery); Sneak + right-click takes one from the inventory instead. (Right-click only does this while you're holding something; otherwise it aims as normal) |
+| Cancel Launch | `V` | World blocks fly back and are placed where they came from (or just above, if that spot is now taken). Inventory blocks fly back into your inventory. Arrows drop as an arrow item (if they could have been picked up); other projectiles vanish. Bodies vanish: the mob is already dead. Energy is refunded |
 | Seize | `G` | Take control of the weakened enemy under the crosshair (a `[G] Seize …` prompt appears when it's possible) |
-| Evade | `Left Alt` | Dash 10 blocks toward the held movement keys, or forward if none (walls stop it early). Works on the ground, mid-air, while levitating and while holding Launch objects. **Sneak + Evade parries instead:** no dash, and for 0.4 s every hit from a mob or player is blocked (melee attackers get knocked back) and projectiles fly back the way they came. A parry costs half an Evade, plus the other half only if it actually blocks something. Same cooldown as a dash |
-| Shield | `H` | Raise a bubble that absorbs **all** damage from every direction (only `/kill` and the void get through) until its 40 durability runs out. A hit bigger than what's left breaks it, but none of that hit reaches you. Press again to lower it: you get back the share of the 30 energy that the durability left is worth (e.g. 20/40 left = 15 back); a broken shield refunds nothing. It's a purely defensive stance: while it's up you **can't use items** (eat, drink, aim or fire the weapon, place blocks, throw things...), **Launch, Seize or melee**, but you can still move, mine, open doors and chests, levitate and evade. Launch objects you were already holding stay up and can be thrown once the shield drops (or put back with Cancel Launch) |
-| Levitate | Double-press `Space` | In mid-air, press jump a second time and **keep holding** to rise (up to 10 blocks). Release to hover at that height (up to 10 s). Press jump while hovering to come down early. Afterwards you drift down slowly; **press Space while descending** to switch between the slow drift and a normal-speed fall. No fall damage either way. Free; you must land before using it again |
+| Evade | `Left Alt` | Dash 4 / 7 / 10 blocks (Evade skill level) toward the held movement keys, or forward if none (walls stop it early). Works on the ground, mid-air, while levitating and while holding Launch objects. **Sneak + Evade parries instead** (needs Defensive Mastery): no dash, and for 0.4 s every hit from a mob or player is blocked (melee attackers get knocked back) and projectiles fly back the way they came. A parry costs half an Evade, plus the other half only if it actually blocks something. Same cooldown as a dash |
+| Shield | `H` | Raise a bubble that absorbs **all** damage from every direction (only `/kill` and the void get through) until its durability (25 / 35 / 45 by Shield skill level) runs out. A hit bigger than what's left breaks it, but none of that hit reaches you. Press again to lower it: you get back the share of the 30 energy that the durability left is worth (e.g. half left = 15 back); a broken shield refunds nothing. It's a purely defensive stance: while it's up you **can't use items** (eat, drink, aim or fire the weapon, place blocks, throw things...), **Launch, Seize or melee**, but you can still move, mine, open doors and chests, levitate and evade. Launch objects you were already holding stay up and can be thrown once the shield drops (or put back with Cancel Launch) |
+| Levitate | Double-press `Space` | (Needs Defensive Mastery.) In mid-air, press jump a second time and **keep holding** to rise (up to 10 blocks). Release to hover at that height (up to 10 s). Press jump while hovering to come down early. Afterwards you drift down slowly; **press Space while descending** to switch between the slow drift and a normal-speed fall. No fall damage either way. Free; you must land before using it again |
+| Skill Tree | `K` | Open the skill tree to spend ability points (see below). `K` or `Esc` closes it |
 
 The Service Weapon's look changes with its form (pistol, shotgun, SMG, rail gun, grenade launcher).
 It is in the **Combat** creative tab, or craftable:
@@ -34,63 +35,109 @@ R D        R = Block of Redstone
 I          D = Diamond
 ```
 
-## Unlocks
+## Skill tree
 
-Powers are **locked** until unlocked. A new player starts with only the **Grip** form and
-**basic Launch** (blocks from the world, one at a time). Everything else has to be unlocked:
-the Shatter / Spin / Pierce / Charge forms, Evade, Parry, Seize, Shield, Levitate, and the Launch
-extras (catch arrows, grab bodies, launch from inventory, hold 2, hold 3). Using something locked
-shows **"Locked: …"** on the action bar. Creative mode has everything. Unlocks are saved with the
-player and kept on death.
+Press **`K`** to open it. Four branches surround the centre, clockwise from the top: **Core**,
+**Defensive**, **Weapon** and **Offensive**. Every branch has the same five skills in the same shape:
 
-Until the skill tree exists, unlocks are given by an operator command:
+```
+        5
+        |
+        4
+        |
+   2 -- 1 -- 3
+        |
+     centre
+```
+
+Skill 1 needs nothing; 2, 3 and 4 need skill 1 at max level; 5 needs skill 4 at max level (so 1 and
+4, but not 2 or 3). One **ability point** buys one level: 13 points per branch, 52 for the whole tree.
+Click a skill to spend a point (it pulses when you can); hover it to see every level. **Reset tree**
+(click it twice) gives every spent point back.
+
+A new player starts with an empty tree: only the **Grip** form and **basic Launch** (blocks from the
+world, one at a time). Using something you haven't unlocked shows **"Locked: …"** on the action bar,
+and the HUD follows the tree: the form wheel greys out locked forms (tapping Switch Form skips them),
+the Launch outline skips projectiles and bodies you can't grab, the `[G] Seize` prompt only shows once
+Seize is unlocked, and a double jump doesn't levitate until Levitate is. **Creative mode counts as a
+fully maxed tree.** The tree is saved with the player and kept on death.
+
+| Branch | # | Skill | Per level |
+|---|---|---|---|
+| Core | 1 | Swiftness | +20 / 40 / 60% movement speed (it doesn't stretch the field of view) |
+| | 2 | Reservoir | +25 / 50 / 75% max energy |
+| | 3 | Flow | +15 / 30 / 45% energy regen |
+| | 4 | Vitality | +3 / 6 / 10 hearts |
+| | 5 | Core Mastery | Killing a hostile mob restores a shank of food; +25% max energy, +20% speed, +15% energy regen |
+| Defensive | 1 | Evade | Unlocks Evade: a 4 / 7 / 10-block dash |
+| | 2 | Light Step | Evade and parry cost 10 / 20 / 30% less energy; each one gives back 3 / 6 / 10% of your max ammo (it doesn't end an overheat) |
+| | 3 | Stasis Field | Projectiles flying at you slow down by 20 / 40 / 60% within 8 blocks. Arrows keep their full damage |
+| | 4 | Shield | Unlocks the Shield: 25 / 35 / 45 durability |
+| | 5 | Defensive Mastery | Unlocks Levitate and Parry |
+| Weapon | 1 | Arsenal | Level 1 unlocks Shatter, level 2 Spin, level 3 Pierce and Charge |
+| | 2 | Extended Magazine | +20 / 40 / 60% max ammo |
+| | 3 | Firepower | +25 / 50 / 75% weapon damage: every form, Charge's blast included; headshots multiply on top |
+| | 4 | Cooling | +15 / 30 / 45% ammo regen. Level 3 removes overheating: an empty magazine no longer locks the weapon, and you can fire whenever you have the ammo for a full shot |
+| | 5 | Weapon Mastery | **Grip:** a shot that hits gives its ammo back. **Shatter:** +15 pellets (23) and 1.5× the spread. **Spin:** a quarter of the ammo per shot and twice the fire rate. **Pierce:** no charging; fires on click, once per second. **Charge:** rounds fly and load 6× faster, 2× the blast radius, +75% damage |
+| Offensive | 1 | Seize | Unlocks Seize on enemies at or below 10 / 20 / 30% health |
+| | 2 | Efficient Launch | Launch costs 10 / 20 / 30% less energy |
+| | 3 | Catch | Launch catches projectiles (arrows, fireballs, wind charges, shulker bullets...); thrown back, they hit 15 / 30 / 45% harder. Caught fireballs never explode |
+| | 4 | Heavy Launch | +40 / 60 / 80% Launch damage (collateral hits too); level 1 unlocks launching from the inventory |
+| | 5 | Launch Mastery | Hold up to 3 objects, and pick up weakened mobs |
+
+Every bonus is **additive** (Firepower 3 plus Charge's mastery = +150% Charge damage) and applies to
+the base values from the settings. Which projectiles Catch can grab is the
+`data/jessemod/tags/entity_type/launchable_projectiles.json` tag (tridents and ender pearls are left out).
+
+How points are earned in play isn't designed yet. For now an operator hands them out (op level 2):
 
 ```
 /jessemod skills list <player>
-/jessemod skills unlock <players> <unlock|all>
-/jessemod skills lock <players> <unlock|all>
+/jessemod skills points <players> add|set <amount>
+/jessemod skills set <players> <skill> <level>    # ignores prerequisites, spends no points
+/jessemod skills max <players>                    # every skill at max level
+/jessemod skills reset <players>                  # every spent point back
 ```
 
-Unlock ids: `form_shatter`, `form_spin`, `form_pierce`, `form_charge`, `launch_arrows`,
-`launch_bodies`, `launch_inventory`, `launch_hold_2`, `launch_hold_3`, `evade`, `parry`, `seize`,
-`shield`, `levitate`. **Existing worlds:** run `/jessemod skills unlock @a all` to give players
-back everything they had before locks existed.
+Spent plus unspent points never go over 52. Skill ids: `core_speed`, `core_energy`,
+`core_energy_regen`, `core_health`, `core_mastery`, `evade`, `evade_mastery`, `projectile_slow`,
+`shield`, `defensive_mastery`, `weapon_forms`, `weapon_ammo`, `weapon_damage`, `weapon_cooling`,
+`weapon_ultimate`, `seize`, `launch_efficiency`, `launch_projectiles`, `launch_power`,
+`launch_mastery`. Unlocks from before the skill tree are not carried over: players start with an empty tree.
 
-What you see follows your locks: the form wheel greys out locked forms (tapping Switch Form skips
-them), the Launch outline skips arrows and bodies you can't grab, the `[G] Seize` prompt only shows
-once Seize is unlocked, and a double jump doesn't levitate until Levitate is.
-
-Locking something while it's in use (only possible through the command) makes it stop, with a
-refund: the Shield drops (full energy back), held Launch objects fly home (energy back), the weapon
-switches to Grip, a dash or parry ends (energy back), seized allies nearby vanish (energy back), and
-levitation ends.
+Losing a skill while it's in use (a reset, or the `set` command) makes the power stop, with a refund:
+the Shield drops (full energy back), held Launch objects fly home (energy back), the weapon switches
+to Grip, a dash or parry ends (energy back), seized allies nearby vanish (energy back), and
+levitation ends. A smaller ammo or energy pool clamps what you have.
 
 ## How it works
 
-**Ammo (Service Weapon)**: one shared pool of 100. Each form spends it differently
-(Grip 8, Shatter 22, Spin 3.2/shot, Pierce 50, Charge 33.3/round). It refills on its own
+**Ammo (Service Weapon)**: one shared pool of 100 (more with Extended Magazine). Each form spends it
+differently (Grip 8, Shatter 22, Spin 3.2/shot, Pierce 50, Charge 33.3/round). It refills on its own
 about a second after you stop firing. Emptying it **overheats** the weapon: you can't
-fire again until it refills to full.
+fire again until it refills to full (Cooling 3 removes this).
 
 **HUD**:
 - **Ammo** is a segmented half-ring hugging the bottom of the crosshair, with one segment per
   shot a full magazine gives in the current form (Grip 13, Shatter 5, Spin 32, Pierce 2,
-  Charge 3). Lit segments are exactly the shots you can fire right now; the next segment fills
-  dimly as ammo regenerates. While overheated the ring refills in red and "OVERHEATED" shows
-  above the crosshair.
+  Charge 3 with the base magazine). Lit segments are exactly the shots you can fire right now; the
+  next segment fills dimly as ammo regenerates. While overheated the ring refills in red and
+  "OVERHEATED" shows above the crosshair. With more than 48 shots per magazine (Spin with its
+  mastery) the ring becomes one continuous gauge.
 - **Charge-up** (Pierce / Charge) is a thin arc just outside the ring, one stage per Charge round.
   A stage turns white only when releasing would really fire it (enough ammo, not overheated,
   previous shot's recovery over).
-- **Energy** is a notched bar across the top-centre half of the screen, like a boss bar; it moves
-  below any vanilla boss bars. Levitation time left is shown just under it.
+- **Energy** is a bar across the top-centre half of the screen, like a boss bar, with a notch every
+  10 energy (a bigger pool just has more notches); it moves below any vanilla boss bars. Levitation time left is shown just under it.
 - **Shield**: while it's up, the XP bar becomes a blue shield bar and the XP level number shows the
   durability left (both come back when the shield drops). In first person the screen edges glow
   blue; in third person, and for everyone else, you're inside a glowing hex bubble. Hits flash
   the bubble and the bar; under a quarter left the bar pulses and the bubble flickers.
 
-**Energy (abilities)**: 100, refills about 1.5 s after the last use. Launch 30 (refunded
-if you cancel), Seize 40, Evade 20 (a parry: 10, plus 10 more if it blocks a hit), Shield 30 (partly
-refunded if you lower it yourself). Levitate is free.
+**Energy (abilities)**: 100 (more with Reservoir and Core Mastery), refills about 1.5 s after the
+last use. Launch 30 (refunded if you cancel), Seize 40, Evade 20 (a parry: 10, plus 10 more if it
+blocks a hit), Shield 30 (partly refunded if you lower it yourself). Levitate is free. Efficient
+Launch and Light Step lower their costs.
 
 | Form | Damage | Behaviour |
 |---|---|---|
@@ -109,26 +156,28 @@ Charge rounds explode, so they never headshot.
 bedrock, chests and doors no). The same rule applies to blocks taken from your inventory. If the
 crosshair isn't on one, the nearest exposed block near where you look is picked.
 
-- **Arrows:** any arrow (stuck in the ground or still flying, but not tridents) within 30° of the
-  crosshair or 4 blocks of you is grabbed before mobs and blocks. Arrows deal 18.
-- **Collateral:** arrows and dense objects keep going through their target: mobs up to 4 blocks
+- **Projectiles** (with Catch): any projectile in the `launchable_projectiles` tag (an arrow stuck in
+  the ground, or anything still flying) within 30° of the crosshair or 4 blocks of you is grabbed
+  before mobs and blocks. They deal 18 (+15 / 30 / 45% from Catch); fireballs don't explode.
+- **Collateral:** projectiles and dense objects keep going through their target: mobs up to 4 blocks
   behind it, along the flight line, take 75% of the hit. Walls stop them.
 - **From the inventory** (Sneak + Launch): the block is used up when thrown. In creative nothing
   is used up.
 
-- **Mobs:** any mob at ≤25% health (except the Wither and Ender Dragon) can be picked up.
+- **Mobs** (with Launch Mastery): any mob at ≤25% health (except the Wither and Ender Dragon) can be picked up.
   Picking it up **kills it** (normal loot and XP, credited to you) and you hold its limp body.
   It behaves like a block from then on; cancelling makes it vanish.
-- **Damage:** ordinary blocks 9 to 15 (harder blocks hit harder), ordinary bodies 12, arrows 18,
+- **Damage:** ordinary blocks 9 to 15 (harder blocks hit harder), ordinary bodies 12, projectiles 18,
   and **dense** objects 24 with extra knockback. Dense means anything in the `jessemod:dense_launchables`
   tag: obsidian, anvils, iron/gold/netherite blocks, ancient debris... and ravagers,
   endermen, iron golems, wardens, hoglins, zoglins. Edit
   `data/jessemod/tags/{block,entity_type}/dense_launchables.json` (or use a data pack) to change the lists.
-- **Multiple objects:** hold up to 3 (each costs 30 energy). On throw, every aimed-at mob
+- **Multiple objects** (with Launch Mastery): hold up to 3 (each costs 30 energy). On throw, every aimed-at mob
   glows. One target takes everything; with several targets the objects are paired
   left-to-right on screen (3 targets = one each, 2 targets = 2 + 1), so their paths don't cross.
 
-**Seize**: works on goal-driven hostile mobs (zombies, skeletons, spiders...) at ≤30% health.
+**Seize**: works on goal-driven hostile mobs (zombies, skeletons, spiders...) at ≤10 / 20 / 30% health
+(Seize skill level).
 Bosses, wardens and brain-driven mobs (piglins, hoglins, breezes) resist. Seized mobs heal,
 **glow blue**, follow you, attack hostile mobs and whatever hurts you or you hit, and never target you.
 Up to 3 at once. They stay loyal across world reloads.
@@ -145,8 +194,9 @@ every tick). A parry blocks a hit first, so parrying under the shield costs it n
 Most numbers can be changed in-game: **Mods → Jesse Mod → Config** (needs
 [Mod Menu](https://github.com/TerraformersMC/ModMenu) and Cloth Config). This covers per-form
 ammo cost and damage, the headshot multiplier, Charge blast radius and damage, regen speeds, aiming, ability costs and damage,
-Launch / Seize limits, arrow and collateral damage, the seized-mob fade rate,
-Evade distance, parry window, Shield cost and durability, and Levitate height / hover time / fall speed. Every field has a tooltip and a
+Launch / Seize limits, projectile and collateral damage, the seized-mob fade rate,
+the parry window, Shield cost, and Levitate height / hover time / fall speed. Evade distance, Shield
+durability and the Seize health threshold come from the skill tree instead. Every field has a tooltip and a
 Reset button. Values are saved to `config/jessemod.json`, which you can also edit by hand
 (dedicated servers read it too).
 
@@ -160,8 +210,8 @@ Code defaults live in `power/PowerConfig.java` and `power/WeaponForm.java`.
 
 - [ ] **Weapon mods**: per-form upgrades (damage, spread, ammo cost...). See `WeaponForm`.
 - [ ] **Personal mods**: equippable perks for the player (more health, energy, faster regen, ability tweaks).
-- [ ] **Skill tree**: spend points earned in play to unlock and upgrade abilities and stats (design in progress).
-  The lock layer is done (see Unlocks); costs, prerequisites, point sources and the screen are not.- [ ] **Ground slam**: slam down from levitation. See `LevitateAbility`.
+- [ ] **Ability points in play**: the skill tree works, but points only come from `/jessemod skills points` so far.
+- [ ] **Ground slam**: slam down from levitation. See `LevitateAbility`.
 
 ## Development
 
@@ -178,12 +228,14 @@ Requires JDK 25 (`~/.jdks/temurin-25.0.5.1` works).
 | Package | Contents |
 |---|---|
 | `power` | `PowerConfig` (tuning), `PowerState`/`PowerManager` (ammo, energy, tick, sync), `WeaponForm`, `Hitscan`, `Targeting` |
-| `item` | `ServiceWeaponItem`: firing for every form, form switching |
-| `ability` | `LaunchAbility`, `SeizeAbility`, `EvadeAbility`, `LevitateAbility`, `ShieldAbility` (server side) |
+| `item` | `ServiceWeaponItem` (form switching, shot counts), `WeaponFiring` (firing for every form) |
+| `skill` | `SkillNode` / `SkillBranch` (the tree), `SkillData` (a player's levels + points), `SkillTree` (every number, per-player queries), `SkillManager` (spending, reset, attribute bonuses) |
+| `command` | `/jessemod skills` |
+| `ability` | `LaunchAbility`, `SeizeAbility`, `EvadeAbility`, `LevitateAbility`, `ShieldAbility`, `ProjectileSlow` (server side) |
 | `entity` | `LaunchedBlockEntity`, `ChargeRoundEntity`, `ai/SeizedGoals` |
 | `network` | Payloads: keybind intents client→server, power sync server→client |
 | `mixin` | Goal-selector access, seized-mob loyalty, levitation gravity/air control, anti-fly-kick, no item use under the shield |
-| `client` | Keybinds, `ClientAbilityController` (targeting, highlights, Launch input), `ClientWeaponController` (trigger), `ClientLevitation` (levitation phases + physics), `PowerHud` (ammo ring, energy bar, prompts), Launch object renderer, `ClientFormWheel` (hold-to-pick form wheel), `ShieldClient` (shield bar, edge glow) + shield bubble renderer, input/mouse/glow/FOV/boss-bar mixins |
+| `client` | Keybinds, `ClientAbilityController` (targeting, highlights, Launch input), `ClientWeaponController` (trigger), `ClientLevitation` (levitation phases + physics), `PowerHud` (ammo ring, energy bar, prompts), Launch object renderer, `ClientFormWheel` (hold-to-pick form wheel), `ShieldClient` (shield bar, edge glow) + shield bubble renderer, `SkillTreeScreen`, input/mouse/glow/FOV/boss-bar mixins |
 
 The server checks every action itself: the client only sends what was pressed and
 what it was aiming at, and the server re-checks range, energy, ammo and line of sight.

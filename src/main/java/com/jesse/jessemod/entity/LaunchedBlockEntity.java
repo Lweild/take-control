@@ -4,6 +4,7 @@ import com.jesse.jessemod.power.Hitscan;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.registry.ModDamageTypes;
 import com.jesse.jessemod.registry.ModEntities;
+import com.jesse.jessemod.skill.SkillTree;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
@@ -40,15 +41,18 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
  * Something held by Launch ({@link #getKind() kind}): a block torn out of the world, the body
- * of a weakened mob (which died when it was picked up), an arrow, or a block taken from
- * the owner's inventory.
+ * of a weakened mob (which died when it was picked up), a caught projectile (arrow, fireball...),
+ * or a block taken from the owner's inventory.
  * <p>
  * HELD: hovers in one of three slots around the owner's view.<br>
- * LAUNCHED: flies at its target (homing) and shatters on impact. Arrows and dense objects
+ * LAUNCHED: flies at its target (homing) and shatters on impact. Projectiles and dense objects
  * keep going through their target and hit mobs right behind it too (collateral).<br>
  * RETURNING: launch was cancelled; a world block flies home and re-places itself, an
  * inventory block flies back into the owner's inventory. A cancelled body just dissolves
- * (it's dead), a cancelled arrow drops as an item (if it could be picked up).
+ * (it's dead), a cancelled arrow drops as an item (if it could be picked up), other projectiles fizzle.
+ * <p>
+ * Impact damage gets the owner's Launch skill bonuses (see {@link SkillTree#launchDamageMultiplier}).
+ * A thrown fireball never explodes or sets fires: it hits like any other projectile.
  * <p>
  * Movement runs on both client and server from the same synced inputs, so the
  * client sees it move with no lag; the server alone decides hits and placement.
@@ -60,14 +64,15 @@ public class LaunchedBlockEntity extends Entity {
 
 	public static final byte KIND_BLOCK = 0;
 	public static final byte KIND_BODY = 1;
-	public static final byte KIND_ARROW = 2;
+	/** A caught projectile: drawn by its own vanilla renderer (arrow, fireball, snowball...). */
+	public static final byte KIND_PROJECTILE = 2;
 	public static final byte KIND_INVENTORY_BLOCK = 3;
 
 	private static final EntityDataAccessor<BlockState> DATA_BLOCK =
 			SynchedEntityData.defineId(LaunchedBlockEntity.class, EntityDataSerializers.BLOCK_STATE);
 	private static final EntityDataAccessor<Byte> DATA_KIND =
 			SynchedEntityData.defineId(LaunchedBlockEntity.class, EntityDataSerializers.BYTE);
-	/** Registry id of the body's mob type or the arrow's entity type, or -1 for a block. */
+	/** Registry id of the body's mob type or the projectile's entity type, or -1 for a block. */
 	private static final EntityDataAccessor<Integer> DATA_MOB_TYPE =
 			SynchedEntityData.defineId(LaunchedBlockEntity.class, EntityDataSerializers.INT);
 	private static final EntityDataAccessor<Integer> DATA_OWNER =
@@ -89,8 +94,9 @@ public class LaunchedBlockEntity extends Entity {
 	private int flightTicks;
 	private int heldTicks;
 	/**
-	 * Server only: what to give back on cancel. The block item taken from the inventory, or the
-	 * arrow's pickup item (empty if the arrow couldn't be picked up, or nothing was consumed in creative).
+	 * Server only: what to give back on cancel. The block item taken from the inventory, or an
+	 * arrow's pickup item (empty if the arrow couldn't be picked up, for other projectiles, or if
+	 * nothing was consumed in creative).
 	 */
 	private ItemStack returnStack = ItemStack.EMPTY;
 
@@ -122,16 +128,16 @@ public class LaunchedBlockEntity extends Entity {
 		return e;
 	}
 
-	/** An arrow taken out of the world (the caller removes the real one). {@code pickup} is returned on cancel. */
-	public static LaunchedBlockEntity createArrow(Level level, Entity arrow, Player owner, int slot, ItemStack pickup) {
+	/** A projectile caught out of the world (the caller removes the real one). {@code pickup} is returned on cancel. */
+	public static LaunchedBlockEntity createProjectile(Level level, Entity projectile, Player owner, int slot, ItemStack pickup) {
 		LaunchedBlockEntity e = new LaunchedBlockEntity(ModEntities.LAUNCHED_BLOCK, level);
-		e.entityData.set(DATA_KIND, KIND_ARROW);
-		e.entityData.set(DATA_MOB_TYPE, BuiltInRegistries.ENTITY_TYPE.getId(arrow.getType()));
+		e.entityData.set(DATA_KIND, KIND_PROJECTILE);
+		e.entityData.set(DATA_MOB_TYPE, BuiltInRegistries.ENTITY_TYPE.getId(projectile.getType()));
 		e.entityData.set(DATA_OWNER, owner.getId());
-		e.entityData.set(DATA_ORIGIN, arrow.blockPosition());
+		e.entityData.set(DATA_ORIGIN, projectile.blockPosition());
 		e.entityData.set(DATA_SLOT, (byte) slot);
 		e.returnStack = pickup;
-		e.setPos(arrow.position());
+		e.setPos(projectile.position());
 		return e;
 	}
 
@@ -174,7 +180,7 @@ public class LaunchedBlockEntity extends Entity {
 		return entityData.get(DATA_KIND);
 	}
 
-	/** The entity type drawn for this object (the body's mob, or the arrow), or null if it's a block. */
+	/** The entity type drawn for this object (the body's mob, or the projectile), or null if it's a block. */
 	public EntityType<?> getBodyType() {
 		int id = entityData.get(DATA_MOB_TYPE);
 		return id < 0 ? null : BuiltInRegistries.ENTITY_TYPE.byId(id);
@@ -184,17 +190,17 @@ public class LaunchedBlockEntity extends Entity {
 		return getKind() == KIND_BODY;
 	}
 
-	public boolean isArrow() {
-		return getKind() == KIND_ARROW;
+	public boolean isProjectile() {
+		return getKind() == KIND_PROJECTILE;
 	}
 
 	public boolean isFromInventory() {
 		return getKind() == KIND_INVENTORY_BLOCK;
 	}
 
-	/** Arrows and dense objects punch through their target and also hit mobs right behind it. */
+	/** Projectiles and dense objects punch through their target and also hit mobs right behind it. */
 	public boolean piercesTarget() {
-		return isArrow() || isDense();
+		return isProjectile() || isDense();
 	}
 
 	public BlockPos getOrigin() {
@@ -246,13 +252,13 @@ public class LaunchedBlockEntity extends Entity {
 
 	/**
 	 * Cancel: a world block flies home and becomes a block again, an inventory block flies back
-	 * into the owner's inventory, a body simply dissolves, an arrow drops as an item.
+	 * into the owner's inventory, a body simply dissolves, a projectile drops (an arrow, as an item) or fizzles.
 	 */
 	public void cancel() {
 		if (isBody()) {
 			dissolve();
-		} else if (isArrow()) {
-			dropArrow();
+		} else if (isProjectile()) {
+			dropProjectile();
 		} else {
 			entityData.set(DATA_MODE, MODE_RETURNING);
 			flightTicks = 0;
@@ -382,13 +388,13 @@ public class LaunchedBlockEntity extends Entity {
 	/**
 	 * The owner is leaving (logout, server stop, level change) and this entity is never saved,
 	 * so it can't wait to tick: settle it now. Inventory blocks go straight back into the
-	 * inventory (before the player is saved), world blocks are re-placed, arrows drop, bodies dissolve.
+	 * inventory (before the player is saved), world blocks are re-placed, projectiles drop, bodies dissolve.
 	 */
 	public void settleNow(ServerPlayer owner) {
 		if (!(level() instanceof ServerLevel serverLevel) || isRemoved()) return;
 		switch (getKind()) {
 			case KIND_BODY -> dissolve();
-			case KIND_ARROW -> dropArrow();
+			case KIND_PROJECTILE -> dropProjectile();
 			case KIND_INVENTORY_BLOCK -> {
 				if (!returnStack.isEmpty() && !owner.getInventory().add(returnStack)) {
 					owner.drop(returnStack, false);
@@ -400,8 +406,8 @@ public class LaunchedBlockEntity extends Entity {
 		}
 	}
 
-	/** A cancelled arrow falls out of the air as an item (if it could be picked up at all). Server only. */
-	private void dropArrow() {
+	/** A cancelled arrow falls out of the air as an item (if it could be picked up at all); other projectiles fizzle. Server only. */
+	private void dropProjectile() {
 		if (!(level() instanceof ServerLevel serverLevel) || isRemoved()) return;
 		Vec3 c = center();
 		dropReturnStack(serverLevel, c);
@@ -458,7 +464,7 @@ public class LaunchedBlockEntity extends Entity {
 				shatter();
 				return;
 			}
-		} else if (isArrow()) {
+		} else if (isProjectile()) {
 			level.addParticle(ParticleTypes.CRIT, start.x, start.y, start.z, 0, 0, 0);
 		} else if (isBody()) {
 			level.addParticle(ParticleTypes.POOF, start.x, start.y, start.z, 0, 0, 0);
@@ -470,18 +476,24 @@ public class LaunchedBlockEntity extends Entity {
 		setPos(end.x, end.y - halfHeight(), end.z);
 	}
 
-	/** Impact damage for whatever this is: dense things hit hardest, then arrows. */
+	/** Base impact damage for whatever this is: dense things hit hardest, then projectiles. */
 	public float impactDamage() {
 		return switch (getKind()) {
-			case KIND_ARROW -> PowerConfig.LAUNCH_ARROW_DAMAGE;
+			case KIND_PROJECTILE -> PowerConfig.LAUNCH_ARROW_DAMAGE;
 			case KIND_BODY -> LaunchDamage.forMob(getBodyType());
 			default -> LaunchDamage.forBlock(level(), getOrigin(), getBlockState());
 		};
 	}
 
+	/** Impact damage with the owner's Launch skill bonuses. */
+	public float impactDamage(Player owner) {
+		float damage = impactDamage();
+		return owner != null ? damage * SkillTree.launchDamageMultiplier(owner, isProjectile()) : damage;
+	}
+
 	public boolean isDense() {
 		return switch (getKind()) {
-			case KIND_ARROW -> false;
+			case KIND_PROJECTILE -> false;
 			case KIND_BODY -> LaunchDamage.isDense(getBodyType());
 			default -> LaunchDamage.isDense(getBlockState());
 		};
@@ -489,7 +501,7 @@ public class LaunchedBlockEntity extends Entity {
 
 	private void hitEntity(ServerLevel level, Entity victim, Player owner, Vec3 vel) {
 		DamageSource source = ModDamageTypes.launch(level, this, owner != null ? owner : this);
-		damage(level, victim, source, impactDamage(), vel, 1.0);
+		damage(level, victim, source, impactDamage(owner), vel, 1.0);
 		if (piercesTarget() && owner != null) {
 			hitCollateral(level, victim, owner, source, vel);
 		}
@@ -519,7 +531,7 @@ public class LaunchedBlockEntity extends Entity {
 		if (wall.getType() != HitResult.Type.MISS) end = wall.getLocation();
 		final Vec3 lineEnd = end;
 		AABB area = new AABB(start, lineEnd).inflate(1.0);
-		float amount = impactDamage() * PowerConfig.LAUNCH_COLLATERAL_FRACTION;
+		float amount = impactDamage(owner) * PowerConfig.LAUNCH_COLLATERAL_FRACTION;
 		for (Entity other : level.getEntities(this, area, e -> e != victim && Hitscan.isTargetable(owner, e))) {
 			AABB box = other.getBoundingBox().inflate(0.4);
 			if (box.contains(start) || box.clip(start, lineEnd).isPresent()) {
@@ -537,7 +549,7 @@ public class LaunchedBlockEntity extends Entity {
 	public void shatter() {
 		if (!(level() instanceof ServerLevel serverLevel) || isRemoved()) return;
 		Vec3 c = center();
-		if (isArrow()) {
+		if (isProjectile()) {
 			serverLevel.sendParticles(ParticleTypes.CRIT, c.x, c.y, c.z, 10, 0.2, 0.2, 0.2, 0.2);
 			serverLevel.playSound(null, c.x, c.y, c.z, SoundEvents.ARROW_HIT, SoundSource.PLAYERS, 1.0f, 0.8f);
 		} else if (isBody()) {

@@ -9,6 +9,9 @@ import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.registry.ModDamageTypes;
 import com.jesse.jessemod.registry.ModEntities;
+import com.jesse.jessemod.registry.ModTags;
+import com.jesse.jessemod.skill.SkillTree;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
@@ -22,8 +25,8 @@ import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
-import net.minecraft.world.entity.projectile.arrow.ThrownTrident;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
@@ -45,11 +48,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
- * Launch: rip blocks out of the world, grab arrows, pick up the body of a badly hurt mob
- * (it dies on pickup), or take blocks from your hotbar; hold up to three at once, and
- * throw them all together.
+ * Launch: rip blocks out of the world, catch projectiles (arrows, fireballs...), pick up the body
+ * of a badly hurt mob (it dies on pickup), or take blocks from your hotbar; hold up to three at
+ * once, and throw them all together. Costs, damage and what's unlocked come from the skill tree.
  * <ul>
- *   <li>Launch key with empty hands: pick up the highlighted arrow / mob / block (in that priority).</li>
+ *   <li>Launch key with empty hands: pick up the highlighted projectile / mob / block (in that priority).</li>
  *   <li>Sneak + Launch (or Sneak + right-click while holding): take a block from the offhand / hotbar.</li>
  *   <li>Right-click while holding: pick up another one (max 3).</li>
  *   <li>Launch key while holding: throw everything. Objects are dealt out to the
@@ -88,21 +91,26 @@ public final class LaunchAbility {
 		return mob.getHealth() <= mob.getMaxHealth() * PowerConfig.LAUNCH_MOB_HEALTH_FRACTION;
 	}
 
-	// ---- Arrows (shared by the client highlight and the server check) -----------
+	// ---- Projectiles (shared by the client highlight and the server check) -----------
 
-	/** Any arrow (not tridents: they're weapons someone owns) can be grabbed, stuck or flying. */
-	public static boolean isPickableArrow(Entity entity) {
-		return entity instanceof AbstractArrow arrow && !(arrow instanceof ThrownTrident) && arrow.isAlive();
+	/**
+	 * Any projectile in the {@code jessemod:launchable_projectiles} tag can be caught, flying or
+	 * (arrows) stuck: arrows, fireballs, wither skulls, wind charges, snowballs, potions... Not
+	 * tridents (weapons someone owns) or ender pearls (someone's ride).
+	 */
+	public static boolean isPickableProjectile(Entity entity) {
+		return entity instanceof Projectile projectile && projectile.isAlive()
+				&& BuiltInRegistries.ENTITY_TYPE.wrapAsHolder(projectile.getType()).is(ModTags.LAUNCHABLE_PROJECTILES);
 	}
 
 	/**
-	 * Can the player see the arrow? Stuck arrows have their tip inside a block, so a plain
+	 * Can the player see the projectile? Stuck arrows have their tip inside a block, so a plain
 	 * line-of-sight check fails; accept a ray that stops right at the arrow, on the arrow's side
 	 * of the face it hit.
 	 */
-	public static boolean canSeeArrow(Player player, Entity arrow) {
+	public static boolean canSeeProjectile(Player player, Entity projectile) {
 		Vec3 eye = player.getEyePosition();
-		Vec3 at = arrow.position();
+		Vec3 at = projectile.position();
 		BlockHitResult hit = player.level().clip(new ClipContext(eye, at, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
 		if (hit.getType() == HitResult.Type.MISS) return true;
 		if (hit.getLocation().distanceToSqr(at) >= 0.75 * 0.75) return false;
@@ -112,30 +120,30 @@ public final class LaunchAbility {
 	}
 
 	/**
-	 * The arrow Launch would grab, or null. Arrows win over mobs and blocks: any visible arrow in
-	 * grab range that is near the crosshair (within {@link PowerConfig#LAUNCH_ARROW_CONE_DEG}) or
-	 * close to you (within {@link PowerConfig#LAUNCH_ARROW_NEARBY}); closest to the crosshair first.
+	 * The projectile Launch would catch, or null. Projectiles win over mobs and blocks: any visible
+	 * one in grab range that is near the crosshair (within {@link PowerConfig#LAUNCH_ARROW_CONE_DEG})
+	 * or close to you (within {@link PowerConfig#LAUNCH_ARROW_NEARBY}); closest to the crosshair first.
 	 */
-	public static Entity findArrow(Player player) {
-		if (!Unlocks.has(player, Unlock.LAUNCH_ARROWS)) return null; // locked: the block/mob behind it is picked instead
+	public static Entity findProjectile(Player player) {
+		if (!Unlocks.has(player, Unlock.LAUNCH_PROJECTILES)) return null; // locked: the block/mob behind it is picked instead
 		Vec3 eye = player.getEyePosition();
 		Vec3 look = player.getViewVector(1f);
 		double cosCone = Math.cos(Math.toRadians(PowerConfig.LAUNCH_ARROW_CONE_DEG));
 		Entity best = null;
 		double bestScore = Double.MAX_VALUE;
-		for (AbstractArrow arrow : player.level().getEntitiesOfClass(AbstractArrow.class,
-				player.getBoundingBox().inflate(PowerConfig.LAUNCH_GRAB_RANGE), LaunchAbility::isPickableArrow)) {
-			Vec3 to = arrow.position().subtract(eye);
+		for (Projectile projectile : player.level().getEntitiesOfClass(Projectile.class,
+				player.getBoundingBox().inflate(PowerConfig.LAUNCH_GRAB_RANGE), LaunchAbility::isPickableProjectile)) {
+			Vec3 to = projectile.position().subtract(eye);
 			double dist = to.length();
 			if (dist > PowerConfig.LAUNCH_GRAB_RANGE || dist < 1.0E-3) continue;
 			double cos = to.dot(look) / dist;
 			if (cos < cosCone && dist > PowerConfig.LAUNCH_ARROW_NEARBY) continue;
-			if (!canSeeArrow(player, arrow)) continue;
+			if (!canSeeProjectile(player, projectile)) continue;
 			// Angle off the crosshair first; distance only breaks near-ties.
 			double score = (1.0 - cos) * 100.0 + dist * 0.01;
 			if (score < bestScore) {
 				bestScore = score;
-				best = arrow;
+				best = projectile;
 			}
 		}
 		return best;
@@ -187,7 +195,7 @@ public final class LaunchAbility {
 
 	// ---- Grab -----------------------------------------------------------------
 
-	/** Grab from the world: an arrow or mob body if {@code entityId} is set, else the block at {@code pos}. */
+	/** Grab from the world: a projectile or mob body if {@code entityId} is set, else the block at {@code pos}. */
 	public static void grab(ServerPlayer player, BlockPos pos, int entityId) {
 		if (ShieldAbility.refuseIfShielded(player)) return;
 		PowerState state = PowerManager.get(player);
@@ -196,8 +204,8 @@ public final class LaunchAbility {
 		int slot = freeSlot(held);
 		if (entityId >= 0) {
 			Entity entity = player.level().getEntity(entityId);
-			if (entity instanceof AbstractArrow) {
-				grabArrow(player, state, entity, slot);
+			if (entity instanceof Projectile) {
+				grabProjectile(player, state, entity, slot);
 			} else {
 				grabMob(player, state, entityId, slot);
 			}
@@ -206,20 +214,20 @@ public final class LaunchAbility {
 		}
 	}
 
-	private static void grabArrow(ServerPlayer player, PowerState state, Entity entity, int slot) {
+	private static void grabProjectile(ServerPlayer player, PowerState state, Entity projectile, int slot) {
 		ServerLevel level = player.level();
-		if (!isPickableArrow(entity) || !(entity instanceof AbstractArrow arrow)) return;
-		if (Unlocks.refuseIfLocked(player, Unlock.LAUNCH_ARROWS)) return;
-		if (player.getEyePosition().distanceTo(arrow.position()) > PowerConfig.LAUNCH_GRAB_RANGE + 2.0) return;
-		if (!canSeeArrow(player, arrow)) return;
-		if (!PowerManager.trySpendEnergy(player, state, PowerConfig.LAUNCH_COST)) return;
+		if (!isPickableProjectile(projectile)) return;
+		if (Unlocks.refuseIfLocked(player, Unlock.LAUNCH_PROJECTILES)) return;
+		if (player.getEyePosition().distanceTo(projectile.position()) > PowerConfig.LAUNCH_GRAB_RANGE + 2.0) return;
+		if (!canSeeProjectile(player, projectile)) return;
+		if (!PowerManager.trySpendEnergy(player, state, SkillTree.launchCost(player))) return;
 
-		// Cancelling drops it as an item, but only if it could have been picked up anyway (no duping
-		// skeleton arrows or creative / Infinity shots).
-		ItemStack pickup = arrow.pickup == AbstractArrow.Pickup.ALLOWED
+		// Cancelling drops an arrow as an item, but only if it could have been picked up anyway (no
+		// duping skeleton arrows or creative / Infinity shots). Other projectiles just fizzle out.
+		ItemStack pickup = projectile instanceof AbstractArrow arrow && arrow.pickup == AbstractArrow.Pickup.ALLOWED
 				? arrow.getPickupItemStackOrigin().copyWithCount(1) : ItemStack.EMPTY;
-		LaunchedBlockEntity object = LaunchedBlockEntity.createArrow(level, arrow, player, slot, pickup);
-		arrow.discard();
+		LaunchedBlockEntity object = LaunchedBlockEntity.createProjectile(level, projectile, player, slot, pickup);
+		projectile.discard();
 		level.addFreshEntity(object);
 		state.heldIds.add(object.getId());
 		level.playSound(null, object.getX(), object.getY(), object.getZ(), SoundEvents.ILLUSIONER_MIRROR_MOVE, SoundSource.PLAYERS, 0.8f, 1.8f);
@@ -236,7 +244,7 @@ public final class LaunchAbility {
 			player.sendOverlayMessage(Component.translatable("message.jessemod.launch_no_blocks").withStyle(ChatFormatting.RED));
 			return;
 		}
-		if (!PowerManager.trySpendEnergy(player, state, PowerConfig.LAUNCH_COST)) return;
+		if (!PowerManager.trySpendEnergy(player, state, SkillTree.launchCost(player))) return;
 
 		ItemStack stack = player.getInventory().getItem(invSlot);
 		BlockState blockState = ((BlockItem) stack.getItem()).getBlock().defaultBlockState();
@@ -256,7 +264,7 @@ public final class LaunchAbility {
 		BlockState blockState = level.getBlockState(pos);
 		if (!isLaunchable(level, pos, blockState)) return;
 		if (!player.mayBuild() || !level.mayInteract(player, pos)) return;
-		if (!PowerManager.trySpendEnergy(player, state, PowerConfig.LAUNCH_COST)) return;
+		if (!PowerManager.trySpendEnergy(player, state, SkillTree.launchCost(player))) return;
 
 		// destroyBlock plays the vanilla break particles/sound; no drops, the block becomes the projectile.
 		level.destroyBlock(pos, false, player);
@@ -272,7 +280,7 @@ public final class LaunchAbility {
 		if (!(entity instanceof Mob mob) || !isPickableMob(player, mob)) return;
 		if (player.getEyePosition().distanceTo(mob.getBoundingBox().getCenter()) > PowerConfig.LAUNCH_GRAB_RANGE + 2.0) return;
 		if (!player.hasLineOfSight(mob)) return;
-		if (!PowerManager.trySpendEnergy(player, state, PowerConfig.LAUNCH_COST)) return;
+		if (!PowerManager.trySpendEnergy(player, state, SkillTree.launchCost(player))) return;
 
 		// Picking it up kills it, credited to the player (normal loot + XP, kill stats).
 		// The real mob is then removed and its body becomes the projectile.
@@ -290,12 +298,12 @@ public final class LaunchAbility {
 
 	/**
 	 * Already holding as many as this player may? Holding the config maximum is silent (the HUD
-	 * shows it); stopping short of it because Hold 2 / Hold 3 is locked says so.
+	 * shows it); stopping short of it because holding 3 is locked says so.
 	 */
 	private static boolean refuseIfFull(ServerPlayer player, List<LaunchedBlockEntity> held) {
 		if (held.size() >= PowerConfig.LAUNCH_MAX_HELD) return true;
 		if (held.size() < Unlocks.maxHeld(player)) return false;
-		Unlocks.refuseIfLocked(player, held.size() < 2 ? Unlock.LAUNCH_HOLD_2 : Unlock.LAUNCH_HOLD_3);
+		Unlocks.refuseIfLocked(player, Unlock.LAUNCH_HOLD_3);
 		return true;
 	}
 
@@ -343,7 +351,8 @@ public final class LaunchAbility {
 			Entity target = targets.isEmpty() ? null : targets.get(i * targets.size() / held.size());
 			Vec3 dir = target != null
 					? target.getBoundingBox().getCenter().subtract(object.center())
-					: player.getViewVector(1f);			object.launch(target, dir);
+					: player.getViewVector(1f);
+			object.launch(target, dir);
 		}
 		state.heldIds.clear();
 		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
@@ -354,7 +363,7 @@ public final class LaunchAbility {
 
 	/**
 	 * Blocks fly back and are placed where they came from (inventory blocks fly back into the
-	 * inventory); bodies dissolve; arrows drop. Energy is refunded.
+	 * inventory); bodies dissolve; arrows drop, other projectiles fizzle. Energy is refunded.
 	 */
 	public static void cancel(ServerPlayer player) {
 		PowerState state = PowerManager.get(player);
@@ -363,7 +372,7 @@ public final class LaunchAbility {
 		for (LaunchedBlockEntity object : held) {
 			object.cancel();
 		}
-		state.energy = Math.min(PowerConfig.MAX_ENERGY, state.energy + PowerConfig.LAUNCH_COST * held.size());
+		PowerManager.refundEnergy(player, state, SkillTree.launchCost(player) * held.size());
 		state.heldIds.clear();
 		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
 				SoundEvents.ILLUSIONER_MIRROR_MOVE, SoundSource.PLAYERS, 0.7f, 0.9f);
