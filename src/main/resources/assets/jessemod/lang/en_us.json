@@ -138,5 +138,29 @@
 	"death.attack.jessemod.service_weapon": "%1$s was shot by %2$s",
 	"death.attack.jessemod.service_weapon.item": "%1$s was shot by %2$s using %3$s",
 	"death.attack.jessemod.launch": "%1$s was crushed by debris",
-	"death.attack.jessemod.launch.player": "%1$s was crushed by debris launched by %2$s"
+	"death.attack.jessemod.launch.player": "%1$s was crushed by debris launched by %2$s",
+
+	"message.jessemod.locked": "Locked: %s",
+	"message.jessemod.no_other_forms": "No other weapon forms unlocked yet",
+
+	"unlock.jessemod.form_shatter": "Shatter form",
+	"unlock.jessemod.form_spin": "Spin form",
+	"unlock.jessemod.form_pierce": "Pierce form",
+	"unlock.jessemod.form_charge": "Charge form",
+	"unlock.jessemod.launch_arrows": "Launch: catch arrows",
+	"unlock.jessemod.launch_bodies": "Launch: grab bodies",
+	"unlock.jessemod.launch_inventory": "Launch from inventory",
+	"unlock.jessemod.launch_hold_2": "Launch: hold 2 objects",
+	"unlock.jessemod.launch_hold_3": "Launch: hold 3 objects",
+	"unlock.jessemod.evade": "Evade",
+	"unlock.jessemod.parry": "Parry",
+	"unlock.jessemod.seize": "Seize",
+	"unlock.jessemod.shield": "Shield",
+	"unlock.jessemod.levitate": "Levitate",
+
+	"commands.jessemod.skills.unknown": "Unknown unlock: %s",
+	"commands.jessemod.skills.unlocked": "Unlocked %s new abilities across %s player(s)",
+	"commands.jessemod.skills.locked": "Locked %s abilities across %s player(s)",
+	"commands.jessemod.skills.list": "%s has unlocked: %s",
+	"commands.jessemod.skills.list.none": "%s has only the starting kit (Grip, basic Launch)"
 }

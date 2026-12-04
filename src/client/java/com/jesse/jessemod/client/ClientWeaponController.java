@@ -3,6 +3,8 @@ package com.jesse.jessemod.client;
 import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.item.ServiceWeaponItem;
 import com.jesse.jessemod.network.ModPayloads;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.WeaponForm;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
@@ -54,6 +56,11 @@ public final class ClientWeaponController {
 		boolean shielded = ShieldAbility.isShielded(player);
 		boolean armed = ServiceWeaponItem.isWeapon(main) && !ClientFormWheel.isOpen()
 				&& mc.gui.screen() == null && !player.isSpectator() && player.isAlive() && !shielded;
+		// A form this player hasn't unlocked (stack from someone else, /give...) doesn't fire.
+		if (armed && !Unlocks.hasForm(player, ServiceWeaponItem.getForm(main))) {
+			if (pendingClicks > 0) Unlocks.refuseIfLocked(player, Unlock.forForm(ServiceWeaponItem.getForm(main)));
+			armed = false;
+		}
 		WeaponForm form = armed ? ServiceWeaponItem.getForm(main) : pressForm;
 		boolean buttonDown = mc.options.keyAttack.isDown();
 

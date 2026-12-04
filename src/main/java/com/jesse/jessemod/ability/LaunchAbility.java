@@ -5,6 +5,8 @@ import com.jesse.jessemod.power.Hitscan;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.PowerManager;
 import com.jesse.jessemod.power.PowerState;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.registry.ModDamageTypes;
 import com.jesse.jessemod.registry.ModEntities;
 import net.minecraft.core.BlockPos;
@@ -80,6 +82,7 @@ public final class LaunchAbility {
 
 	/** Can {@code player} pick up this mob's body? Shared by client highlight and server check. */
 	public static boolean isPickableMob(Player player, Entity entity) {
+		if (!Unlocks.has(player, Unlock.LAUNCH_BODIES)) return false;
 		if (!(entity instanceof Mob mob) || !mob.isAlive() || mob instanceof WitherBoss || mob instanceof EnderDragon) return false;
 		if (SeizeAbility.isAllyOf(mob, player) || !Hitscan.canHit(player, mob)) return false;
 		return mob.getHealth() <= mob.getMaxHealth() * PowerConfig.LAUNCH_MOB_HEALTH_FRACTION;
@@ -114,6 +117,7 @@ public final class LaunchAbility {
 	 * close to you (within {@link PowerConfig#LAUNCH_ARROW_NEARBY}); closest to the crosshair first.
 	 */
 	public static Entity findArrow(Player player) {
+		if (!Unlocks.has(player, Unlock.LAUNCH_ARROWS)) return null; // locked: the block/mob behind it is picked instead
 		Vec3 eye = player.getEyePosition();
 		Vec3 look = player.getViewVector(1f);
 		double cosCone = Math.cos(Math.toRadians(PowerConfig.LAUNCH_ARROW_CONE_DEG));
@@ -188,7 +192,7 @@ public final class LaunchAbility {
 		if (ShieldAbility.refuseIfShielded(player)) return;
 		PowerState state = PowerManager.get(player);
 		List<LaunchedBlockEntity> held = getHeld(player, state);
-		if (held.size() >= PowerConfig.LAUNCH_MAX_HELD || player.isSpectator()) return;
+		if (player.isSpectator() || refuseIfFull(player, held)) return;
 		int slot = freeSlot(held);
 		if (entityId >= 0) {
 			Entity entity = player.level().getEntity(entityId);
@@ -205,6 +209,7 @@ public final class LaunchAbility {
 	private static void grabArrow(ServerPlayer player, PowerState state, Entity entity, int slot) {
 		ServerLevel level = player.level();
 		if (!isPickableArrow(entity) || !(entity instanceof AbstractArrow arrow)) return;
+		if (Unlocks.refuseIfLocked(player, Unlock.LAUNCH_ARROWS)) return;
 		if (player.getEyePosition().distanceTo(arrow.position()) > PowerConfig.LAUNCH_GRAB_RANGE + 2.0) return;
 		if (!canSeeArrow(player, arrow)) return;
 		if (!PowerManager.trySpendEnergy(player, state, PowerConfig.LAUNCH_COST)) return;
@@ -222,10 +227,10 @@ public final class LaunchAbility {
 
 	/** Sneak + Launch: take one block from the offhand / hotbar (see {@link #findInventoryBlockSlot}). */
 	public static void grabFromInventory(ServerPlayer player) {
-		if (ShieldAbility.refuseIfShielded(player)) return;
+		if (Unlocks.refuseIfLocked(player, Unlock.LAUNCH_INVENTORY) || ShieldAbility.refuseIfShielded(player)) return;
 		PowerState state = PowerManager.get(player);
 		List<LaunchedBlockEntity> held = getHeld(player, state);
-		if (held.size() >= PowerConfig.LAUNCH_MAX_HELD || player.isSpectator()) return;
+		if (player.isSpectator() || refuseIfFull(player, held)) return;
 		int invSlot = findInventoryBlockSlot(player);
 		if (invSlot < 0) {
 			player.sendOverlayMessage(Component.translatable("message.jessemod.launch_no_blocks").withStyle(ChatFormatting.RED));
@@ -281,6 +286,17 @@ public final class LaunchAbility {
 		level.sendParticles(ParticleTypes.SOUL, mob.getX(), mob.getY() + mob.getBbHeight() * 0.5, mob.getZ(),
 				8, 0.3, 0.4, 0.3, 0.02);
 		level.playSound(null, mob.getX(), mob.getY(), mob.getZ(), SoundEvents.ILLUSIONER_MIRROR_MOVE, SoundSource.PLAYERS, 0.8f, 0.8f);
+	}
+
+	/**
+	 * Already holding as many as this player may? Holding the config maximum is silent (the HUD
+	 * shows it); stopping short of it because Hold 2 / Hold 3 is locked says so.
+	 */
+	private static boolean refuseIfFull(ServerPlayer player, List<LaunchedBlockEntity> held) {
+		if (held.size() >= PowerConfig.LAUNCH_MAX_HELD) return true;
+		if (held.size() < Unlocks.maxHeld(player)) return false;
+		Unlocks.refuseIfLocked(player, held.size() < 2 ? Unlock.LAUNCH_HOLD_2 : Unlock.LAUNCH_HOLD_3);
+		return true;
 	}
 
 	/** First of slots 0..2 not used by a held object, so they spread around the view. */

@@ -5,6 +5,8 @@ import com.jesse.jessemod.mixin.MobAccessor;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.PowerManager;
 import com.jesse.jessemod.power.PowerState;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.registry.ModAttachments;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.particles.DustParticleOptions;
@@ -87,7 +89,7 @@ public final class SeizeAbility {
 	// ---- Seizing --------------------------------------------------------------
 
 	public static void trySeize(ServerPlayer player, int entityId) {
-		if (ShieldAbility.refuseIfShielded(player)) return;
+		if (Unlocks.refuseIfLocked(player, Unlock.SEIZE) || ShieldAbility.refuseIfShielded(player)) return;
 		ServerLevel level = player.level();
 		Entity entity = level.getEntity(entityId);
 		if (!(entity instanceof Mob mob) || !isSeizableType(mob)) return;
@@ -142,6 +144,23 @@ public final class SeizeAbility {
 				LOADED_SEIZED.add(mob);
 			}
 		}
+	}
+
+	/**
+	 * Makes every loaded ally of {@code player} vanish in a puff (no loot: it was already beaten),
+	 * e.g. when Seize gets locked. Returns how many went. Allies in unloaded chunks are left alone.
+	 */
+	public static int dismissAllies(ServerPlayer player) {
+		int count = 0;
+		for (Mob mob : LOADED_SEIZED.toArray(new Mob[0])) {
+			if (mob.isRemoved() || !isAllyOf(mob, player) || !(mob.level() instanceof ServerLevel level)) continue;
+			level.sendParticles(ParticleTypes.REVERSE_PORTAL, mob.getX(), mob.getY() + mob.getBbHeight() * 0.5, mob.getZ(),
+					30, 0.4, mob.getBbHeight() * 0.4, 0.4, 0.05);
+			mob.discard();
+			LOADED_SEIZED.remove(mob);
+			count++;
+		}
+		return count;
 	}
 
 	public static void onEntityUnload(Entity entity) {

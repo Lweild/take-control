@@ -4,6 +4,8 @@ import com.jesse.jessemod.network.ModPayloads;
 import com.jesse.jessemod.power.LevitationHooks;
 import com.jesse.jessemod.power.LevitationPhase;
 import com.jesse.jessemod.power.PowerConfig;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -64,7 +66,8 @@ public final class ClientLevitation {
 				|| player.isFallFlying() || player.isPassenger() || player.isSpectator() || !player.isAlive();
 		if (player.onGround()) mustLand = false;
 
-		if (phase.active() && (blocked || player.onGround())) {
+		boolean locked = !Unlocks.has(player, Unlock.LEVITATE);
+		if (phase.active() && (blocked || player.onGround() || locked)) {
 			setPhase(LevitationPhase.NONE);
 		}
 
@@ -72,7 +75,9 @@ public final class ClientLevitation {
 			case NONE -> {
 				if (jumpPressed) {
 					boolean doublePress = tick - lastJumpPress <= PowerConfig.DOUBLE_JUMP_WINDOW;
-					if (doublePress && !blocked && !player.onGround() && !mustLand) {
+					if (doublePress && !blocked && !player.onGround() && !mustLand && Unlocks.refuseIfLocked(player, Unlock.LEVITATE)) {
+						lastJumpPress = -100; // one "Locked" message per double press
+					} else if (doublePress && !blocked && !player.onGround() && !mustLand) {
 						startY = player.getY();
 						setPhase(LevitationPhase.RISING);
 						lastJumpPress = -100;

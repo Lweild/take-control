@@ -4,6 +4,8 @@ import com.jesse.jessemod.mixin.LivingEntityAccessor;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.PowerManager;
 import com.jesse.jessemod.power.PowerState;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.registry.ModAttachments;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.particles.BlockParticleOption;
@@ -68,6 +70,8 @@ public final class ShieldAbility {
 			lower(player, state, left);
 			return;
 		}
+		// Lowering is always allowed (it may have been locked while up); raising needs the unlock.
+		if (Unlocks.refuseIfLocked(player, Unlock.SHIELD)) return;
 		if (!PowerManager.trySpendEnergy(player, state, PowerConfig.SHIELD_COST)) return;
 		player.setAttached(ModAttachments.SHIELD, PowerConfig.SHIELD_DURABILITY);
 		// No finishing that bite or bow draw under the shield, and a held trigger is dropped.
@@ -81,6 +85,11 @@ public final class ShieldAbility {
 	}
 
 	/** Lowered on purpose: refund the share of the cost that the durability left is worth. */
+	/** Takes the shield down as if it were at full durability (full energy back), e.g. when Shield gets locked. */
+	public static void lowerWithFullRefund(ServerPlayer player) {
+		if (isShielded(player)) lower(player, PowerManager.get(player), PowerConfig.SHIELD_DURABILITY);
+	}
+
 	private static void lower(ServerPlayer player, PowerState state, float left) {
 		player.removeAttached(ModAttachments.SHIELD);
 		if (!player.isCreative() && PowerConfig.SHIELD_DURABILITY > 0f) {

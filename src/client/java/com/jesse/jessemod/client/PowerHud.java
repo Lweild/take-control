@@ -5,6 +5,8 @@ import com.jesse.jessemod.client.mixin.BossHealthOverlayAccessor;
 import com.jesse.jessemod.item.ServiceWeaponItem;
 import com.jesse.jessemod.power.LevitationPhase;
 import com.jesse.jessemod.power.PowerConfig;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.WeaponForm;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -97,9 +99,9 @@ public final class PowerHud {
 		int energyBottom = drawEnergyBar(g, mc, w, h);
 		drawLevitation(g, font, w, energyBottom + 3);
 		if (ClientFormWheel.isOpen() && weapon != null) {
-			drawFormWheel(g, font, cx, cy, ServiceWeaponItem.getForm(weapon));
+			drawFormWheel(g, font, player, cx, cy, ServiceWeaponItem.getForm(weapon));
 		} else if (ClientFormWheel.isOpen() && ServiceWeaponItem.isWeapon(player.getOffhandItem())) {
-			drawFormWheel(g, font, cx, cy, ServiceWeaponItem.getForm(player.getOffhandItem()));
+			drawFormWheel(g, font, player, cx, cy, ServiceWeaponItem.getForm(player.getOffhandItem()));
 		} else {
 			drawPrompts(g, font, w, h, cy, belowCrosshair);
 		}
@@ -110,13 +112,15 @@ public final class PowerHud {
 	private static final float WHEEL_INNER = 30f;
 	private static final float WHEEL_THICKNESS = 24f;
 	private static final float WHEEL_SECTOR_GAP_DEG = 3f;
+	private static final int COLOR_WHEEL_LOCKED = 0xC0303030;
+	private static final int COLOR_WHEEL_LOCKED_SELECTED = 0xE0505050;
 
 	/**
 	 * Radial form picker (hold Switch Form). Five sectors clockwise from the top; the one
 	 * the mouse points at lights up in its colour and pops out a little, the current form
 	 * gets a white rim, and a dot shows where the mouse is pointing.
 	 */
-	private static void drawFormWheel(GuiGraphicsExtractor g, Font font, float cx, float cy, WeaponForm current) {
+	private static void drawFormWheel(GuiGraphicsExtractor g, Font font, LocalPlayer player, float cx, float cy, WeaponForm current) {
 		WeaponForm[] forms = WeaponForm.values();
 		float sector = 360f / forms.length;
 		WeaponForm selected = ClientFormWheel.selected();
@@ -125,8 +129,12 @@ public final class PowerHud {
 			float from = mid - sector / 2f + WHEEL_SECTOR_GAP_DEG;
 			float to = mid + sector / 2f - WHEEL_SECTOR_GAP_DEG;
 			boolean isSelected = form == selected;
+			boolean locked = !Unlocks.hasForm(player, form);
 			float inner = isSelected ? WHEEL_INNER + 2f : WHEEL_INNER;
-			arc(g, cx, cy, inner, WHEEL_THICKNESS, from, to, isSelected ? form.color : dim(form.color, 0.3f));
+			// Locked forms stay grey (a bit lighter when pointed at) and never light up in their colour.
+			int fill = locked ? (isSelected ? COLOR_WHEEL_LOCKED_SELECTED : COLOR_WHEEL_LOCKED)
+					: isSelected ? form.color : dim(form.color, 0.3f);
+			arc(g, cx, cy, inner, WHEEL_THICKNESS, from, to, fill);
 			if (form == current) {
 				arc(g, cx, cy, inner + WHEEL_THICKNESS + 1f, 1.5f, from, to, 0xFFFFFFFF);
 			}
@@ -135,7 +143,8 @@ public final class PowerHud {
 			float rad = mid * Mth.DEG_TO_RAD;
 			int lx = Math.round(cx + Mth.cos(rad) * labelR);
 			int ly = Math.round(cy + Mth.sin(rad) * labelR) - 4;
-			g.centeredText(font, form.displayName(), lx, ly, isSelected ? 0xFF000000 | 0x101010 : 0xFFE0E0E0);
+			int labelColor = locked ? 0xFF808080 : isSelected ? 0xFF000000 | 0x101010 : 0xFFE0E0E0;
+			g.centeredText(font, form.displayName(), lx, ly, labelColor);
 		}
 		// Pointer dot, inside the wheel's hole.
 		double px = ClientFormWheel.cursorX();
@@ -145,7 +154,8 @@ public final class PowerHud {
 			double reach = Math.min(len, WHEEL_INNER - 6);
 			int dx = Math.round(cx + (float) (px / len * reach));
 			int dy = Math.round(cy + (float) (py / len * reach));
-			g.fill(dx - 1, dy - 1, dx + 2, dy + 2, selected != null ? selected.color : 0xFFFFFFFF);
+			int dot = selected == null ? 0xFFFFFFFF : Unlocks.hasForm(player, selected) ? selected.color : 0xFF808080;
+			g.fill(dx - 1, dy - 1, dx + 2, dy + 2, dot);
 		}
 	}
 
@@ -357,7 +367,7 @@ public final class PowerHud {
 			}
 			lines.add(new Prompt(text, 0xFFFFB070));
 			Component cancel = Component.translatable("hud.jessemod.launch_cancel", ModKeyMappings.CANCEL_LAUNCH.getTranslatedKeyMessage());
-			Component hint = held < PowerConfig.LAUNCH_MAX_HELD && (ClientAbilityController.highlightedBlock() != null
+			Component hint = held < Unlocks.maxHeld(Minecraft.getInstance().player) && (ClientAbilityController.highlightedBlock() != null
 					|| ClientAbilityController.highlightedMob() != null || ClientAbilityController.highlightedArrow() != null)
 					? Component.translatable("hud.jessemod.launch_add").append("   ").append(cancel)
 					: cancel;

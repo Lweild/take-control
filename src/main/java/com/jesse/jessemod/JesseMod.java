@@ -4,7 +4,9 @@ import com.jesse.jessemod.ability.EvadeAbility;
 import com.jesse.jessemod.ability.LaunchAbility;
 import com.jesse.jessemod.ability.SeizeAbility;
 import com.jesse.jessemod.ability.ShieldAbility;
+import com.jesse.jessemod.command.SkillsCommand;
 import com.jesse.jessemod.config.JesseModConfig;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import com.jesse.jessemod.network.ModNetworking;
 import com.jesse.jessemod.power.PowerManager;
 import com.jesse.jessemod.registry.ModAttachments;
@@ -41,6 +43,7 @@ public class JesseMod implements ModInitializer {
 		ModEntities.init();
 		ModItems.init();
 		ModNetworking.init();
+		CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> SkillsCommand.register(dispatcher));
 
 		ServerTickEvents.END_SERVER_TICK.register(PowerManager::tickServer);
 		ServerTickEvents.END_LEVEL_TICK.register(SeizeAbility::tickVisuals);

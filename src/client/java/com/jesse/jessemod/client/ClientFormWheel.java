@@ -2,6 +2,8 @@ package com.jesse.jessemod.client;
 
 import com.jesse.jessemod.item.ServiceWeaponItem;
 import com.jesse.jessemod.network.ModPayloads;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.WeaponForm;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
@@ -16,7 +18,8 @@ import net.minecraft.util.Mth;
  *       doesn't turn meanwhile, see {@code MouseHandlerMixin}); <b>release</b> to switch to it.
  *       Releasing without pointing anywhere changes nothing.</li>
  * </ul>
- * Forms sit clockwise from the top: Grip, Shatter, Spin, Pierce, Charge.
+ * Forms sit clockwise from the top: Grip, Shatter, Spin, Pierce, Charge. Locked forms are
+ * drawn greyed out; releasing on one shows "Locked: ..." and keeps the current form.
  */
 public final class ClientFormWheel {
 	private ClientFormWheel() {}
@@ -76,7 +79,9 @@ public final class ClientFormWheel {
 			keyHeld = false;
 			if (open) {
 				open = false;
-				if (selected != null) ClientPlayNetworking.send(new ModPayloads.SelectForm(selected.ordinal()));
+				if (selected != null && !Unlocks.refuseIfLocked(player, Unlock.forForm(selected))) {
+					ClientPlayNetworking.send(new ModPayloads.SelectForm(selected.ordinal()));
+				}
 			} else {
 				ClientPlayNetworking.send(new ModPayloads.SwitchForm(player.isShiftKeyDown()));
 			}

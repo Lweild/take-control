@@ -102,6 +102,19 @@ code on client and server for lag-free following, and only the server resolves h
 mob drawn by its own vanilla renderer. Damage density comes from the data tags
 `data/jessemod/tags/{block,entity_type}/dense_launchables.json` (`entity/LaunchDamage`).
 
+**Unlocks (ability locks).** `power/Unlock` lists what can be locked; `power/Unlocks` holds the checks.
+The set lives in `ModAttachments.UNLOCKS` (persistent, `copyOnDeath`, synced to the owner only), so
+`Unlocks.has(player, …)` works on both sides; absent = starting kit (Grip + basic Launch). Creative bypasses
+locks. Server entry points early-return with `Unlocks.refuseIfLocked` ("Locked: …" on the action bar);
+Launch checks sit inside the shared `findArrow` / `isPickableMob` and `Unlocks.maxHeld`, so the client
+outline agrees. Lowering the Shield and Cancel Launch are never locked. `/jessemod skills` (`command/SkillsCommand`,
+op level 2) grants/revokes; `Unlocks.revoke` calls `onRevoked`, which stops a power in use and refunds it (shield down via
+`ShieldAbility.lowerWithFullRefund`, `LaunchAbility.cancel`, weapon to Grip, `SeizeAbility.dismissAllies`).
+The client checks the same `Unlocks` before sending (`ClientAbilityController` keys/prompts, `ClientFormWheel`,
+`ClientWeaponController`, `ClientLevitation`, which must gate itself since it runs the physics). The gametest starts
+with `testLocks`, which ends with `/jessemod skills unlock @a all` for the rest of the tests. Skill tree
+(costs, points, screen) and personal mods are still in design: don't implement them without asking.
+
 **Shared logic** used by both the client highlight/prompts and the server checks lives in common code so they
 can't disagree: `LaunchAbility.isLaunchable` / `isPickableMob`, `SeizeAbility.isSeizableType` / `isWeakEnough`,
 `power/Targeting`, `power/Hitscan.canHit`.

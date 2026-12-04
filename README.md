@@ -34,6 +34,37 @@ R D        R = Block of Redstone
 I          D = Diamond
 ```
 
+## Unlocks
+
+Powers are **locked** until unlocked. A new player starts with only the **Grip** form and
+**basic Launch** (blocks from the world, one at a time). Everything else has to be unlocked:
+the Shatter / Spin / Pierce / Charge forms, Evade, Parry, Seize, Shield, Levitate, and the Launch
+extras (catch arrows, grab bodies, launch from inventory, hold 2, hold 3). Using something locked
+shows **"Locked: …"** on the action bar. Creative mode has everything. Unlocks are saved with the
+player and kept on death.
+
+Until the skill tree exists, unlocks are given by an operator command:
+
+```
+/jessemod skills list <player>
+/jessemod skills unlock <players> <unlock|all>
+/jessemod skills lock <players> <unlock|all>
+```
+
+Unlock ids: `form_shatter`, `form_spin`, `form_pierce`, `form_charge`, `launch_arrows`,
+`launch_bodies`, `launch_inventory`, `launch_hold_2`, `launch_hold_3`, `evade`, `parry`, `seize`,
+`shield`, `levitate`. **Existing worlds:** run `/jessemod skills unlock @a all` to give players
+back everything they had before locks existed.
+
+What you see follows your locks: the form wheel greys out locked forms (tapping Switch Form skips
+them), the Launch outline skips arrows and bodies you can't grab, the `[G] Seize` prompt only shows
+once Seize is unlocked, and a double jump doesn't levitate until Levitate is.
+
+Locking something while it's in use (only possible through the command) makes it stop, with a
+refund: the Shield drops (full energy back), held Launch objects fly home (energy back), the weapon
+switches to Grip, a dash or parry ends (energy back), seized allies nearby vanish (energy back), and
+levitation ends.
+
 ## How it works
 
 **Ammo (Service Weapon)**: one shared pool of 100. Each form spends it differently
@@ -124,8 +155,8 @@ Code defaults live in `power/PowerConfig.java` and `power/WeaponForm.java`.
 
 - [ ] **Weapon mods**: per-form upgrades (damage, spread, ammo cost...). See `WeaponForm`.
 - [ ] **Personal mods**: equippable perks for the player (more health, energy, faster regen, ability tweaks).
-- [ ] **Skill tree**: spend points earned in play to unlock and upgrade abilities and stats.
-- [ ] **Ground slam**: slam down from levitation. See `LevitateAbility`.
+- [ ] **Skill tree**: spend points earned in play to unlock and upgrade abilities and stats (design in progress).
+  The lock layer is done (see Unlocks); costs, prerequisites, point sources and the screen are not.- [ ] **Ground slam**: slam down from levitation. See `LevitateAbility`.
 
 ## Development
 

@@ -6,6 +6,8 @@ import com.jesse.jessemod.power.Hitscan;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.PowerManager;
 import com.jesse.jessemod.power.PowerState;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.Targeting;
 import com.jesse.jessemod.power.WeaponForm;
 import net.minecraft.core.particles.ParticleTypes;
@@ -48,6 +50,8 @@ public final class WeaponFiring {
 
 		if (down) {
 			if (state.triggerHeld) return;
+			// A stack can be in a form this player hasn't unlocked (given by someone else, /give...).
+			if (Unlocks.refuseIfLocked(player, Unlock.forForm(form))) return;
 			state.triggerHeld = true;
 			state.triggerTicks = 0;
 			state.triggerForm = form;

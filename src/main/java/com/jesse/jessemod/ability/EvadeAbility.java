@@ -3,6 +3,8 @@ package com.jesse.jessemod.ability;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.PowerManager;
 import com.jesse.jessemod.power.PowerState;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -36,6 +38,7 @@ public final class EvadeAbility {
 	public static void tryEvade(ServerPlayer player, float dirX, float dirZ, boolean parry) {
 		PowerState state = PowerManager.get(player);
 		if (state.evadeCooldown > 0 || isDashing(state) || state.parryTicks > 0 || player.isSpectator()) return;
+		if (Unlocks.refuseIfLocked(player, parry ? Unlock.PARRY : Unlock.EVADE)) return;
 		if (parry) {
 			tryParry(player, state);
 			return;

@@ -15,6 +15,8 @@ import com.jesse.jessemod.power.LevitationPhase;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.PowerManager;
 import com.jesse.jessemod.power.PowerState;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.WeaponForm;
 import com.jesse.jessemod.registry.ModAttachments;
 import com.jesse.jessemod.registry.ModComponents;
@@ -68,6 +70,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 			setUpArena();
 			ctx.waitTicks(5);
 
+			testLocks(ctx); // ends with everything unlocked for the tests below
 			testFiringAndAiming(ctx);
 			testFormWheel(ctx);
 			testFormDamage(ctx);
@@ -165,6 +168,90 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 	private float ammo() {
 		return server.computeOnServer(s -> PowerManager.get(player(s)).ammo);
+	}
+
+	// ---- Ability locks ---------------------------------------------------------
+
+	/** A new survival player has only Grip + basic Launch; the op command unlocks the rest. */
+	private void testLocks(ClientGameTestContext ctx) {
+		ctx.getInput().lookAt(180f, 0f);
+		ctx.waitTicks(2);
+		check(server.computeOnServer(s -> Unlocks.get(player(s)).isEmpty()), "a new player should start with nothing unlocked");
+		check(server.computeOnServer(s -> Unlocks.maxHeld(player(s))) == 1, "a new player should hold only 1 Launch object");
+
+		ctx.getInput().pressKey(ModKeyMappings.SWITCH_FORM);
+		ctx.waitTicks(3);
+		WeaponForm form = server.computeOnServer(s -> ServiceWeaponItem.getForm(player(s).getMainHandItem()));
+		check(form == WeaponForm.GRIP, "with no forms unlocked, Switch Form should stay on Grip, got " + form);
+
+		Vec3 before = server.computeOnServer(s -> player(s).position());
+		ctx.getInput().pressKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(10);
+		Vec3 after = server.computeOnServer(s -> player(s).position());
+		check(Math.hypot(after.x - before.x, after.z - before.z) < 0.5, "a locked Evade must not dash");
+		check(energy() >= PowerConfig.MAX_ENERGY - 0.01f, "a locked Evade must not cost energy, energy " + energy());
+
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
+		ctx.waitTicks(3);
+		check(!server.computeOnServer(s -> ShieldAbility.isShielded(player(s))), "a locked Shield must not go up");
+
+		// Unlock one thing: it syncs to the client and only that ability opens up.
+		server.runCommand("jessemod skills unlock @a evade");
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> Unlocks.has(mc.player, Unlock.EVADE) && !Unlocks.has(mc.player, Unlock.SHIELD)),
+				"the client should see Evade (and only Evade) unlocked");
+		ctx.getInput().pressKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(10);
+		Vec3 dashed = server.computeOnServer(s -> player(s).position());
+		check(Math.hypot(dashed.x - after.x, dashed.z - after.z) > 8.5, "an unlocked Evade should dash");
+
+		// Locking it again takes it away.
+		server.runCommand("jessemod skills lock @a evade");
+		ctx.waitTicks(20); // evade cooldown
+		refill();
+		ctx.getInput().pressKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(10);
+		Vec3 relocked = server.computeOnServer(s -> player(s).position());
+		check(Math.hypot(relocked.x - dashed.x, relocked.z - dashed.z) < 0.5, "Evade should be locked again after /jessemod skills lock");
+
+		// Tapping Switch Form skips locked forms: with only Spin unlocked, Grip -> Spin.
+		server.runCommand("jessemod skills unlock @a form_spin");
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.SWITCH_FORM);
+		ctx.waitTicks(3);
+		form = server.computeOnServer(s -> ServiceWeaponItem.getForm(player(s).getMainHandItem()));
+		check(form == WeaponForm.SPIN, "Switch Form should skip locked forms (Grip -> Spin), got " + form);
+		// Locking the form the weapon is in puts it back to Grip.
+		server.runCommand("jessemod skills lock @a form_spin");
+		ctx.waitTicks(3);
+		form = server.computeOnServer(s -> ServiceWeaponItem.getForm(player(s).getMainHandItem()));
+		check(form == WeaponForm.GRIP, "locking Spin while in Spin should switch the weapon back to Grip, got " + form);
+
+		// Locking the Shield while it's up drops it and refunds its full cost.
+		refill();
+		server.runCommand("jessemod skills unlock @a shield");
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> ShieldAbility.isShielded(player(s))), "an unlocked Shield should go up");
+		check(energy() < PowerConfig.MAX_ENERGY - PowerConfig.SHIELD_COST + 0.5f, "raising the Shield should cost energy, energy " + energy());
+		server.runCommand("jessemod skills lock @a shield");
+		ctx.waitTicks(3); // well inside the energy regen delay, so a full bar can only come from the refund
+		check(!server.computeOnServer(s -> ShieldAbility.isShielded(player(s))), "locking the Shield while it's up should drop it");
+		check(energy() >= PowerConfig.MAX_ENERGY - 0.01f, "a Shield dropped by a lock should refund its full cost, energy " + energy());
+
+		// A locked Levitate doesn't start on the client (it runs the physics).
+		ctx.waitTicks(10);
+		doublePressAndHoldJump(ctx, 15);
+		check(clientPhase(ctx) == LevitationPhase.NONE, "a locked Levitate must not start, phase " + clientPhase(ctx));
+		ctx.waitTicks(20); // land
+
+		server.runCommand("jessemod skills unlock @a all");
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> Unlocks.get(player(s)).size()) == Unlock.values().length, "'unlock all' should unlock everything");
+		check(ctx.computeOnClient(mc -> Unlocks.maxHeld(mc.player)) == PowerConfig.LAUNCH_MAX_HELD, "the client should see the full hold limit");
+		clearArena();
+		refill();
 	}
 
 	// ---- Service Weapon: left-click fires, right-click aims --------------------

@@ -2,6 +2,8 @@ package com.jesse.jessemod.item;
 
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.PowerManager;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.WeaponForm;
 import com.jesse.jessemod.registry.ModComponents;
 import net.minecraft.ChatFormatting;
@@ -157,12 +159,30 @@ public class ServiceWeaponItem extends Item {
 
 	// ---- Form switching (from the keybind packet) ------------------------------
 
-	/** Tap of the Switch Form key: cycle to the next (or previous) form. */
+	/** Tap of the Switch Form key: cycle to the next (or previous) unlocked form. */
 	public static void switchForm(ServerPlayer player, boolean backwards) {
 		ItemStack stack = heldWeapon(player);
-		if (stack != null) {
-			applyForm(player, stack, backwards ? getForm(stack).previous() : getForm(stack).next());
+		if (stack == null) return;
+		WeaponForm current = getForm(stack);
+		WeaponForm next = nextUnlockedForm(player, current, backwards);
+		if (next == current) {
+			player.sendOverlayMessage(Component.translatable("message.jessemod.no_other_forms").withStyle(ChatFormatting.RED));
+			return;
 		}
+		applyForm(player, stack, next);
+	}
+
+	/**
+	 * The next form along the cycle that {@code player} has unlocked (Grip always is), or
+	 * {@code current} if there's no other. Shared so a client can preview the same cycle.
+	 */
+	public static WeaponForm nextUnlockedForm(Player player, WeaponForm current, boolean backwards) {
+		WeaponForm form = current;
+		for (int i = 0; i < WeaponForm.values().length - 1; i++) {
+			form = backwards ? form.previous() : form.next();
+			if (Unlocks.hasForm(player, form)) return form;
+		}
+		return current;
 	}
 
 	/** Form wheel: jump straight to {@code ordinal}. */
@@ -170,9 +190,9 @@ public class ServiceWeaponItem extends Item {
 		WeaponForm[] forms = WeaponForm.values();
 		if (ordinal < 0 || ordinal >= forms.length) return;
 		ItemStack stack = heldWeapon(player);
-		if (stack != null && getForm(stack) != forms[ordinal]) {
-			applyForm(player, stack, forms[ordinal]);
-		}
+		if (stack == null || getForm(stack) == forms[ordinal]) return;
+		if (Unlocks.refuseIfLocked(player, Unlock.forForm(forms[ordinal]))) return;
+		applyForm(player, stack, forms[ordinal]);
 	}
 
 	private static ItemStack heldWeapon(ServerPlayer player) {

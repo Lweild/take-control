@@ -5,6 +5,8 @@ import com.jesse.jessemod.ability.SeizeAbility;
 import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.network.ModPayloads;
 import com.jesse.jessemod.power.PowerConfig;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.Targeting;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
@@ -126,7 +128,7 @@ public final class ClientAbilityController {
 		// Sneak turns Launch into "take a block from the hotbar", so nothing in the world is outlined.
 		// Under the shield there's nothing to grab, throw at or seize.
 		boolean shielded = ShieldAbility.isShielded(player);
-		boolean canGrabMore = held < PowerConfig.LAUNCH_MAX_HELD && canAffordLaunch && !player.isSpectator()
+		boolean canGrabMore = held < Unlocks.maxHeld(player) && canAffordLaunch && !player.isSpectator()
 				&& !mc.options.keyShift.isDown() && !shielded;
 
 		// Priority: an arrow, then a weakened mob in front of you, then blocks.
@@ -154,8 +156,9 @@ public final class ClientAbilityController {
 			if (aimed != null && SeizeAbility.isSeizableType(aimed)) candidate = aimed;
 		}
 		if (candidate != null && candidate.distanceTo(player) > PowerConfig.SEIZE_RANGE) candidate = null;
-		seizeCandidate = shielded ? null : candidate;
-		seizeReady = !shielded && candidate instanceof Mob seizable && SeizeAbility.isWeakEnough(seizable);
+		boolean seizeLocked = !Unlocks.has(player, Unlock.SEIZE); // no prompt for a power you don't have
+		seizeCandidate = shielded || seizeLocked ? null : candidate;
+		seizeReady = !shielded && !seizeLocked && candidate instanceof Mob seizable && SeizeAbility.isWeakEnough(seizable);
 	}
 
 	/**
@@ -214,10 +217,12 @@ public final class ClientAbilityController {
 		// Switch Form (tap = cycle, hold = wheel) is handled by ClientFormWheel.
 
 		boolean sneaking = mc.options.keyShift.isDown();
-		boolean roomForMore = ClientPowerState.heldCount < PowerConfig.LAUNCH_MAX_HELD;
+		int held = ClientPowerState.heldCount;
+		boolean roomForMore = held < Unlocks.maxHeld(player);
 		while (ModKeyMappings.LAUNCH.consumeClick()) {
 			if (ShieldAbility.refuseIfShielded(player)) continue;
-			if (sneaking && roomForMore) {
+			if (sneaking && !ClientPowerState.isHoldingBlock() && Unlocks.refuseIfLocked(player, Unlock.LAUNCH_INVENTORY)) continue;
+			if (sneaking && roomForMore && Unlocks.has(player, Unlock.LAUNCH_INVENTORY)) {
 				// Sneak + Launch: take a block from the offhand / hotbar (the server picks the slot).
 				ClientPlayNetworking.send(new ModPayloads.LaunchFromInventory());
 			} else if (ClientPowerState.isHoldingBlock()) {
@@ -229,9 +234,14 @@ public final class ClientAbilityController {
 
 		// Right-click while holding something: add another object (max 3); with Sneak, from the hotbar.
 		if (pendingAddClicks > 0) {
-			if (ClientPowerState.isHoldingBlock() && roomForMore && !ShieldAbility.refuseIfShielded(player)) {
+			if (ClientPowerState.isHoldingBlock() && !roomForMore && held < PowerConfig.LAUNCH_MAX_HELD) {
+				// Full only because Hold 2 / Hold 3 is locked: say so instead of ignoring the click.
+				Unlocks.refuseIfLocked(player, held < 2 ? Unlock.LAUNCH_HOLD_2 : Unlock.LAUNCH_HOLD_3);
+			} else if (ClientPowerState.isHoldingBlock() && roomForMore && !ShieldAbility.refuseIfShielded(player)) {
 				if (sneaking) {
-					ClientPlayNetworking.send(new ModPayloads.LaunchFromInventory());
+					if (!Unlocks.refuseIfLocked(player, Unlock.LAUNCH_INVENTORY)) {
+						ClientPlayNetworking.send(new ModPayloads.LaunchFromInventory());
+					}
 				} else {
 					sendGrab();
 				}
@@ -246,7 +256,7 @@ public final class ClientAbilityController {
 		}
 
 		while (ModKeyMappings.SEIZE.consumeClick()) {
-			if (ShieldAbility.refuseIfShielded(player)) continue;
+			if (Unlocks.refuseIfLocked(player, Unlock.SEIZE) || ShieldAbility.refuseIfShielded(player)) continue;
 			Entity target = seizeCandidate;
 			if (target != null) {
 				ClientPlayNetworking.send(new ModPayloads.Seize(target.getId()));
@@ -254,13 +264,17 @@ public final class ClientAbilityController {
 		}
 
 		while (ModKeyMappings.SHIELD.consumeClick()) {
+			// Lowering always works; raising needs the unlock (the server checks too).
+			if (!ShieldAbility.isShielded(player) && Unlocks.refuseIfLocked(player, Unlock.SHIELD)) continue;
 			ClientPlayNetworking.send(new ModPayloads.Shield());
 		}
 
 		while (ModKeyMappings.EVADE.consumeClick()) {
 			Vec3 dir = movementDirection(player);
 			// Sneak + Evade = parry (read here: the server's sneak flag can lag a tick behind the key).
-			ClientPlayNetworking.send(new ModPayloads.Evade((float) dir.x, (float) dir.z, mc.options.keyShift.isDown()));
+			boolean parry = mc.options.keyShift.isDown();
+			if (Unlocks.refuseIfLocked(player, parry ? Unlock.PARRY : Unlock.EVADE)) continue;
+			ClientPlayNetworking.send(new ModPayloads.Evade((float) dir.x, (float) dir.z, parry));
 		}
 	}
 

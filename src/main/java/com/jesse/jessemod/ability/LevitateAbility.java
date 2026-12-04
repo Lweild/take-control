@@ -4,6 +4,8 @@ import com.jesse.jessemod.mixin.ServerGamePacketListenerImplAccessor;
 import com.jesse.jessemod.power.LevitationPhase;
 import com.jesse.jessemod.power.PowerManager;
 import com.jesse.jessemod.power.PowerState;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -35,6 +37,9 @@ public final class LevitateAbility {
 		LevitationPhase previous = state.levitation;
 		if (phase == previous) return;
 		if (previous == LevitationPhase.NONE && !canLevitate(player)) return;
+		// The client runs levitation physics itself, so this can't stop it rising: it only withholds
+		// what the server grants (no fall-damage cancel, no anti-fly-kick exemption).
+		if (previous == LevitationPhase.NONE && Unlocks.refuseIfLocked(player, Unlock.LEVITATE)) return;
 
 		state.levitation = phase;
 		state.groundedTicks = 0;
