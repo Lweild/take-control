@@ -5,6 +5,7 @@ import com.jesse.jessemod.power.Hitscan;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.registry.ModDamageTypes;
 import com.jesse.jessemod.registry.ModEntities;
+import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -30,7 +31,8 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Charge-form round: a slow, lightly homing grenade that explodes on contact.
+ * Charge-form round: a slow, lightly homing grenade that explodes on contact. It has no model;
+ * the client draws a thick glowing trail of particles instead.
  * The explosion never breaks blocks and never hurts its shooter or their allies.
  */
 public class ChargeRoundEntity extends Entity {
@@ -38,14 +40,17 @@ public class ChargeRoundEntity extends Entity {
 			SynchedEntityData.defineId(ChargeRoundEntity.class, EntityDataSerializers.INT);
 	private static final EntityDataAccessor<Integer> DATA_TARGET =
 			SynchedEntityData.defineId(ChargeRoundEntity.class, EntityDataSerializers.INT);
-	/** Blocks per tick; synced so the client's homing matches the server's (Charge's ultimate makes it 6x faster). */
-	private static final EntityDataAccessor<Float> DATA_SPEED =
-			SynchedEntityData.defineId(ChargeRoundEntity.class, EntityDataSerializers.FLOAT);
 
-	private static final float BASE_SPEED = 1.5f;
+	/** Blocks per tick. */
+	private static final double SPEED = 1.5;
 	private static final double HOMING = 0.12;
-	/** Lifetime at the base speed; faster rounds live shorter, so the range stays the same. */
 	private static final int MAX_LIFE = 80;
+
+	/** The round has no model (NoopRenderer): it's drawn entirely by this trail. */
+	private static final DustParticleOptions CORE = new DustParticleOptions(0xFF5533, 1.8f);
+	private static final DustParticleOptions GLOW = new DustParticleOptions(0xFFC040, 1.0f);
+	/** Trail points per tick, spread along the 1.5 blocks it moved, so the line has no gaps. */
+	private static final int TRAIL_STEPS = 5;
 
 	private float directDamage = 10f;
 	/** Blast damage at the centre (falls off to a quarter at the edge). */
@@ -59,30 +64,23 @@ public class ChargeRoundEntity extends Entity {
 		this.noPhysics = true;
 	}
 
-	/** {@code speedMultiplier}: how many times faster than normal it flies (1 normally). */
 	public static ChargeRoundEntity create(Level level, Player owner, Vec3 pos, Vec3 dir, LivingEntity target,
-										   float damage, float blastDamage, float blastRadius, float speedMultiplier) {
+										   float damage, float blastDamage, float blastRadius) {
 		ChargeRoundEntity e = new ChargeRoundEntity(ModEntities.CHARGE_ROUND, level);
 		e.entityData.set(DATA_OWNER, owner.getId());
 		e.entityData.set(DATA_TARGET, target == null ? -1 : target.getId());
-		e.entityData.set(DATA_SPEED, BASE_SPEED * speedMultiplier);
 		e.directDamage = damage;
 		e.blastDamage = blastDamage;
 		e.blastRadius = blastRadius;
 		e.setPos(pos);
-		e.setDeltaMovement(dir.normalize().scale(BASE_SPEED * speedMultiplier));
+		e.setDeltaMovement(dir.normalize().scale(SPEED));
 		return e;
-	}
-
-	private double speed() {
-		return entityData.get(DATA_SPEED);
 	}
 
 	@Override
 	protected void defineSynchedData(SynchedEntityData.Builder builder) {
 		builder.define(DATA_OWNER, -1);
 		builder.define(DATA_TARGET, -1);
-		builder.define(DATA_SPEED, BASE_SPEED);
 	}
 
 	@Override
@@ -95,8 +93,8 @@ public class ChargeRoundEntity extends Entity {
 
 		Entity target = level.getEntity(entityData.get(DATA_TARGET));
 		if (target != null && target.isAlive() && life > 2) {
-			Vec3 desired = target.getBoundingBox().getCenter().subtract(position()).normalize().scale(speed());
-			vel = vel.add(desired.subtract(vel).scale(HOMING)).normalize().scale(speed());
+			Vec3 desired = target.getBoundingBox().getCenter().subtract(position()).normalize().scale(SPEED);
+			vel = vel.add(desired.subtract(vel).scale(HOMING)).normalize().scale(SPEED);
 		}
 
 		Vec3 start = position();
@@ -119,23 +117,46 @@ public class ChargeRoundEntity extends Entity {
 				explode(serverLevel, entityHit.getLocation(), owner);
 				return;
 			}
-			if (blockHit.getType() != HitResult.Type.MISS || life > MAX_LIFE * BASE_SPEED / speed()) {
+			if (blockHit.getType() != HitResult.Type.MISS || life > MAX_LIFE) {
 				explode(serverLevel, hitEnd, owner);
 				return;
 			}
 		} else {
-			level.addParticle(ParticleTypes.FLAME, start.x, start.y, start.z, 0, 0, 0);
-			level.addParticle(ParticleTypes.SMOKE, start.x, start.y, start.z, 0, 0.01, 0);
+			drawTrail(level, start, vel);
 		}
 
 		setDeltaMovement(vel);
 		setPos(end);
 	}
 
+	/** Client: a dense glowing line along this tick's path, plus a smoke tail and the odd spark. */
+	private void drawTrail(Level level, Vec3 start, Vec3 vel) {
+		for (int i = 0; i < TRAIL_STEPS; i++) {
+			Vec3 p = start.add(vel.scale(i / (double) TRAIL_STEPS));
+			level.addParticle(CORE, true, true, p.x, p.y, p.z, 0, 0, 0);
+			level.addParticle(ParticleTypes.FLAME, true, true, p.x + jitter(0.06), p.y + jitter(0.06), p.z + jitter(0.06),
+					jitter(0.01), jitter(0.01), jitter(0.01));
+		}
+		level.addParticle(GLOW, true, true, start.x, start.y, start.z, 0, 0, 0);
+		level.addParticle(ParticleTypes.LARGE_SMOKE, start.x, start.y, start.z, 0, 0.01, 0);
+		if (life % 2 == 0) {
+			level.addParticle(ParticleTypes.ELECTRIC_SPARK, true, true, start.x, start.y, start.z, jitter(0.2), jitter(0.2), jitter(0.2));
+		}
+	}
+
+	private double jitter(double size) {
+		return (random.nextDouble() - 0.5) * 2.0 * size;
+	}
+
 	private void explode(ServerLevel level, Vec3 at, Entity owner) {
 		DamageSource source = level.damageSources().explosion(this, owner);
 		// Vanilla reaches entities within 2 x power, so power = radius / 2. Damage is ours (see below).
 		level.explode(this, source, new SparingCalculator(owner, blastDamage), at.x, at.y, at.z, blastRadius / 2f, false, Level.ExplosionInteraction.NONE);
+		// A burst of fire filling the blast, so its size reads at a glance.
+		level.sendParticles(ParticleTypes.FLAME, at.x, at.y, at.z, (int) (blastRadius * 8),
+				blastRadius * 0.35, blastRadius * 0.2, blastRadius * 0.35, 0.08);
+		level.sendParticles(ParticleTypes.LAVA, at.x, at.y, at.z, (int) (blastRadius * 2),
+				blastRadius * 0.25, 0.2, blastRadius * 0.25, 0.0);
 		if (blastRadius > 4f) {
 			// Vanilla shows one puff whatever the size; scatter more so a big blast looks big.
 			level.sendParticles(ParticleTypes.EXPLOSION, at.x, at.y, at.z, (int) (blastRadius * 2),

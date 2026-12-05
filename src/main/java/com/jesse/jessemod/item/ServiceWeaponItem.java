@@ -73,19 +73,15 @@ public class ServiceWeaponItem extends Item {
 		return stack.getItem() instanceof ServiceWeaponItem;
 	}
 
-	/**
-	 * How many Charge rounds a hold of {@code ticksHeld} has built up. {@code chargeSpeed} is how
-	 * many times faster than normal they load (Charge's ultimate; see SkillTree).
-	 */
-	public static int chargeRounds(float chargeSpeed, int ticksHeld) {
-		float charged = ticksHeld * chargeSpeed;
-		if (charged < CHARGE_FIRST_ROUND) return 0;
-		return Math.min(CHARGE_MAX_ROUNDS, 1 + (int) ((charged - CHARGE_FIRST_ROUND) / CHARGE_ROUND_INTERVAL));
+	/** How many Charge rounds a hold of {@code ticksHeld} has built up. */
+	public static int chargeRounds(int ticksHeld) {
+		if (ticksHeld < CHARGE_FIRST_ROUND) return 0;
+		return Math.min(CHARGE_MAX_ROUNDS, 1 + (ticksHeld - CHARGE_FIRST_ROUND) / CHARGE_ROUND_INTERVAL);
 	}
 
 	/** True on the tick another Charge round becomes ready. */
-	public static boolean isChargeRoundThreshold(float chargeSpeed, int ticksHeld) {
-		return chargeRounds(chargeSpeed, ticksHeld) > chargeRounds(chargeSpeed, ticksHeld - 1);
+	public static boolean isChargeRoundThreshold(int ticksHeld) {
+		return chargeRounds(ticksHeld) > chargeRounds(ticksHeld - 1);
 	}
 
 	/**
@@ -119,7 +115,6 @@ public class ServiceWeaponItem extends Item {
 			start = 0;
 			length = form.cooldown;
 		} else if (form == WeaponForm.CHARGE) {
-			ticksHeld *= SkillTree.chargeSpeedMultiplier(player);
 			start = stage == 0 ? 0 : CHARGE_FIRST_ROUND + (stage - 1) * CHARGE_ROUND_INTERVAL;
 			length = stage == 0 ? CHARGE_FIRST_ROUND : CHARGE_ROUND_INTERVAL;
 		} else {

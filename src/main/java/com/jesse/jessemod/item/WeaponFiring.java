@@ -127,11 +127,10 @@ public final class WeaponFiring {
 	}
 
 	private static void chargeFeedback(ServerPlayer player, WeaponForm form, int ticks) {
-		float speed = SkillTree.chargeSpeedMultiplier(player);
 		if (form == WeaponForm.PIERCE && ticks == form.cooldown) {
 			playAt(player, SoundEvents.BEACON_POWER_SELECT, 0.6f, 1.9f);
-		} else if (form == WeaponForm.CHARGE && ServiceWeaponItem.isChargeRoundThreshold(speed, ticks)) {
-			playAt(player, SoundEvents.RESPAWN_ANCHOR_CHARGE, 0.4f, 1.2f + 0.25f * ServiceWeaponItem.chargeRounds(speed, ticks));
+		} else if (form == WeaponForm.CHARGE && ServiceWeaponItem.isChargeRoundThreshold(ticks)) {
+			playAt(player, SoundEvents.RESPAWN_ANCHOR_CHARGE, 0.4f, 1.2f + 0.25f * ServiceWeaponItem.chargeRounds(ticks));
 		}
 	}
 
@@ -149,7 +148,7 @@ public final class WeaponFiring {
 			}
 		} else if (form == WeaponForm.CHARGE) {
 			int fired = 0;
-			for (int i = 0; i < ServiceWeaponItem.chargeRounds(SkillTree.chargeSpeedMultiplier(player), effective); i++) {
+			for (int i = 0; i < ServiceWeaponItem.chargeRounds(effective); i++) {
 				if (!PowerManager.trySpendAmmo(player, state, cost)) break;
 				fired++;
 			}
@@ -235,14 +234,13 @@ public final class WeaponFiring {
 		float radius = PowerConfig.CHARGE_BLAST_RADIUS[Math.min(rounds, PowerConfig.CHARGE_BLAST_RADIUS.length) - 1]
 				* SkillTree.chargeBlastRadiusMultiplier(player);
 		float damageMultiplier = SkillTree.weaponDamageMultiplier(player, form);
-		float speed = SkillTree.chargeSpeedMultiplier(player);
 		for (int i = 0; i < rounds; i++) {
 			// Fan multiple rounds out slightly; homing pulls them back together.
 			double offset = (i - (rounds - 1) / 2.0) * 0.12;
 			Vec3 side = new Vec3(-look.z, 0, look.x).normalize().scale(offset);
 			Vec3 dir = look.add(side).add(0, 0.04 * i, 0).normalize();
 			level.addFreshEntity(ChargeRoundEntity.create(level, player, muzzle, dir, target,
-					form.damage * damageMultiplier, PowerConfig.CHARGE_BLAST_DAMAGE * damageMultiplier, radius, speed));
+					form.damage * damageMultiplier, PowerConfig.CHARGE_BLAST_DAMAGE * damageMultiplier, radius));
 		}
 		playAt(player, SoundEvents.BLAZE_SHOOT, 0.8f, 1.2f);
 	}

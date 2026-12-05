@@ -78,7 +78,7 @@ fully maxed tree.** The tree is saved with the player and kept on death.
 | | 2 | Extended Magazine | +20 / 40 / 60% max ammo |
 | | 3 | Firepower | +25 / 50 / 75% weapon damage: every form, Charge's blast included; headshots multiply on top |
 | | 4 | Cooling | +15 / 30 / 45% ammo regen. Level 3 removes overheating: an empty magazine no longer locks the weapon, and you can fire whenever you have the ammo for a full shot |
-| | 5 | Weapon Mastery | **Grip:** a shot that hits gives its ammo back. **Shatter:** +15 pellets (23) and 1.5× the spread. **Spin:** a quarter of the ammo per shot and twice the fire rate. **Pierce:** no charging; fires on click, once per second. **Charge:** rounds fly and load 6× faster, 2× the blast radius, +75% damage |
+| | 5 | Weapon Mastery | **Grip:** a shot that hits gives its ammo back. **Shatter:** +7 pellets (15) and 1.5× the spread. **Spin:** a quarter of the ammo per shot and twice the fire rate. **Pierce:** no charging; fires on click, once per second, +100% damage. **Charge:** 2× the blast radius, +75% damage |
 | Offensive | 1 | Seize | Unlocks Seize on enemies at or below 10 / 20 / 30% health |
 | | 2 | Efficient Launch | Launch costs 10 / 20 / 30% less energy |
 | | 3 | Catch | Launch catches projectiles (arrows, fireballs, wind charges, shulker bullets...); thrown back, they hit 15 / 30 / 45% harder. Caught fireballs never explode |

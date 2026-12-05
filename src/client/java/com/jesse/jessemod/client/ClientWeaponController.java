@@ -99,7 +99,7 @@ public final class ClientWeaponController {
 	private static boolean wouldFire(LocalPlayer player, WeaponForm form, int ticks) {
 		if (ServiceWeaponItem.shotsAvailable(player, form, ClientPowerState.ammo, ClientPowerState.overheated) == 0) return false;
 		return form == WeaponForm.PIERCE ? ticks >= form.cooldown
-				: ServiceWeaponItem.chargeRounds(SkillTree.chargeSpeedMultiplier(player), ticks) > 0;
+				: ServiceWeaponItem.chargeRounds(ticks) > 0;
 	}
 
 	public static void reset() {

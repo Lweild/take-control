@@ -371,6 +371,19 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		check(server.computeOnServer(s -> ServiceWeaponItem.shotsPerFullAmmo(player(s), WeaponForm.GRIP)) == 12,
 				"without overheating Grip should hold 12 full shots");
 
+		// Weapon Mastery: Shatter +7 pellets, Pierce +100% damage, Charge +75% (on top of the shared Firepower bonus).
+		int ultimateLevel = server.computeOnServer(s -> SkillTree.data(player(s)).level(SkillNode.WEAPON_ULTIMATE));
+		server.runCommand("jessemod skills set @a weapon_ultimate 1");
+		check(server.computeOnServer(s -> SkillTree.pellets(player(s), WeaponForm.SHATTER)) == WeaponForm.SHATTER.pellets + 7,
+				"Weapon Mastery should give Shatter 7 more pellets");
+		float pierceExtra = server.computeOnServer(s -> SkillTree.weaponDamageMultiplier(player(s), WeaponForm.PIERCE)
+				- SkillTree.weaponDamageMultiplier(player(s), WeaponForm.GRIP));
+		check(Math.abs(pierceExtra - 1.0f) < 1.0E-4f, "Weapon Mastery should give Pierce +100% damage, got +" + pierceExtra);
+		float chargeExtra = server.computeOnServer(s -> SkillTree.weaponDamageMultiplier(player(s), WeaponForm.CHARGE)
+				- SkillTree.weaponDamageMultiplier(player(s), WeaponForm.GRIP));
+		check(Math.abs(chargeExtra - 0.75f) < 1.0E-4f, "Weapon Mastery should give Charge +75% damage, got +" + chargeExtra);
+		server.runCommand("jessemod skills set @a weapon_ultimate " + ultimateLevel);
+
 		// Creative counts as a maxed tree.
 		server.runCommand("gamemode creative @a");
 		ctx.waitTicks(3);
@@ -672,6 +685,13 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 				i -> i.getItem().is(Items.ARROW)).isEmpty()), "a cancelled arrow should drop as an arrow item");
 
 		// Collateral: target 8 blocks ahead, one zombie right behind it, one off to the side.
+		// Launch damage skills off (catching arrows needs Projectiles 1): with the tree maxed a caught
+		// arrow deals 18 x 2.25 and its 75% collateral both one-shot a 20 HP zombie, so there'd be
+		// nothing left to compare. The levels are put back afterwards.
+		int powerLevel = server.computeOnServer(s -> SkillTree.data(player(s)).level(SkillNode.LAUNCH_POWER));
+		int projectileLevel = server.computeOnServer(s -> SkillTree.data(player(s)).level(SkillNode.LAUNCH_PROJECTILES));
+		server.runCommand("jessemod skills set @a launch_power 0");
+		server.runCommand("jessemod skills set @a launch_projectiles 1");
 		clearArena();
 		refill();
 		Vec3 target = floorPos(0, 8);
@@ -699,6 +719,8 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		check(behindHp < 20f, "the arrow should also hit the zombie right behind the target, health " + behindHp);
 		check(behindHp > targetHp, "collateral damage should be less than the direct hit: " + behindHp + " vs " + targetHp);
 		check(asideHp == 20f, "a zombie off to the side should not be hit, health " + asideHp);
+		server.runCommand("jessemod skills set @a launch_power " + powerLevel);
+		server.runCommand("jessemod skills set @a launch_projectiles " + projectileLevel);
 		clearArena();
 	}
 

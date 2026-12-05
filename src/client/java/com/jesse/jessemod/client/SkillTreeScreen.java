@@ -411,9 +411,8 @@ public class SkillTreeScreen extends Screen {
 					line(node, 1),
 					line(node, 2, SkillTree.SHATTER_EXTRA_PELLETS),
 					line(node, 3),
-					line(node, 4, number(SkillTree.PIERCE_FIRE_COOLDOWN / 20f)),
-					line(node, 5, number(SkillTree.CHARGE_SPEED_MULTIPLIER), number(SkillTree.CHARGE_BLAST_RADIUS_MULTIPLIER),
-							pct(SkillTree.CHARGE_DAMAGE_BONUS)));
+					line(node, 4, number(SkillTree.PIERCE_FIRE_COOLDOWN / 20f), pct(SkillTree.PIERCE_DAMAGE_BONUS)),
+					line(node, 5, number(SkillTree.CHARGE_BLAST_RADIUS_MULTIPLIER), pct(SkillTree.CHARGE_DAMAGE_BONUS)));
 			case SEIZE -> desc(node, pct(SkillTree.SEIZE_HEALTH_FRACTION[i]));
 			case LAUNCH_EFFICIENCY -> desc(node, pct(SkillTree.LAUNCH_COST_DISCOUNT[i]));
 			case LAUNCH_PROJECTILES -> desc(node, pct(SkillTree.PROJECTILE_DAMAGE_BONUS[i]));
