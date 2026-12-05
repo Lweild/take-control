@@ -14,6 +14,7 @@ import com.jesse.jessemod.registry.ModComponents;
 import com.jesse.jessemod.registry.ModEntities;
 import com.jesse.jessemod.registry.ModItems;
 import com.jesse.jessemod.skill.SkillManager;
+import com.jesse.jessemod.soulbound.Soulbound;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
@@ -48,6 +49,9 @@ public class JesseMod implements ModInitializer {
 		CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> SkillsCommand.register(dispatcher));
 
 		ServerTickEvents.END_SERVER_TICK.register(PowerManager::tickServer);
+		// Soulbound weapon: kept through death (PlayerDropEquipmentMixin) and given back, dropped copies (void, stale).
+		ServerTickEvents.END_SERVER_TICK.register(Soulbound::tick);
+		ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> Soulbound.onEntityLoad(entity));
 		ServerTickEvents.END_LEVEL_TICK.register(SeizeAbility::tickVisuals);
 		ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> SeizeAbility.onEntityLoad(entity));
 		ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> SeizeAbility.onEntityUnload(entity));

@@ -10,6 +10,7 @@ import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.Targeting;
 import com.jesse.jessemod.power.WeaponForm;
+import com.jesse.jessemod.soulbound.Soulbound;
 import com.jesse.jessemod.skill.SkillTree;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
@@ -57,6 +58,8 @@ public final class WeaponFiring {
 
 		if (down) {
 			if (state.triggerHeld) return;
+			// Soulbound: someone else's weapon doesn't fire for you.
+			if (Soulbound.refuseIfNotOwner(player, stack)) return;
 			// A stack can be in a form this player hasn't unlocked (given by someone else, /give...).
 			if (Unlocks.refuseIfLocked(player, Unlock.forForm(form))) return;
 			state.triggerHeld = true;

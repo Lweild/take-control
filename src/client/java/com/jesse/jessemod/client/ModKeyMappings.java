@@ -25,6 +25,8 @@ public final class ModKeyMappings {
 	public static final KeyMapping SHIELD = register("shield", GLFW.GLFW_KEY_H);
 	/** Open the skill tree (spend ability points). */
 	public static final KeyMapping SKILL_TREE = register("skill_tree", GLFW.GLFW_KEY_K);
+	/** Bring the soulbound weapon back if it isn't in your inventory. */
+	public static final KeyMapping RECALL = register("recall_weapon", GLFW.GLFW_KEY_B);
 	// Firing is left-click and aiming is right-click (with the weapon in the main hand).
 	// Levitate has no key of its own: double-press Jump in mid-air.
 

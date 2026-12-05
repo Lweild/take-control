@@ -25,6 +25,7 @@ prompts always show your real key.
 | Shield | `H` | Raise a bubble that absorbs **all** damage from every direction (only `/kill` and the void get through) until its durability (25 / 35 / 45 by Shield skill level) runs out. A hit bigger than what's left breaks it, but none of that hit reaches you. Press again to lower it: you get back the share of the 30 energy that the durability left is worth (e.g. half left = 15 back); a broken shield refunds nothing. It's a purely defensive stance: while it's up you **can't use items** (eat, drink, aim or fire the weapon, place blocks, throw things...), **Launch, Seize or melee**, but you can still move, mine, open doors and chests, levitate and evade. Launch objects you were already holding stay up and can be thrown once the shield drops (or put back with Cancel Launch) |
 | Levitate | Double-press `Space` | (Needs Defensive Mastery.) In mid-air, press jump a second time and **keep holding** to rise (up to 10 blocks). Release to hover at that height (up to 10 s). Press jump while hovering to come down early. Afterwards you drift down slowly; **press Space while descending** to switch between the slow drift and a normal-speed fall. No fall damage either way. Free; you must land before using it again |
 | Skill Tree | `K` | Open the skill tree to spend ability points (see below). `K` or `Esc` closes it |
+| Recall Service Weapon | `B` | If your weapon isn't in your inventory (left in a chest, lost, dropped somewhere), a new one appears in your hand (or inventory) in its last form, and the lost one dissolves wherever it is. Does nothing if you already have it |
 
 The Service Weapon's look changes with its form (pistol, shotgun, SMG, rail gun, grenade launcher).
 It is in the **Combat** creative tab, or craftable:
@@ -34,6 +35,16 @@ I I I      I = Iron Ingot
 R D        R = Block of Redstone
 I          D = Diamond
 ```
+
+**Soulbound.** The weapon binds to the first player who holds it ("Soulbound to …" in its tooltip):
+
+- **Death:** you keep it. It's back in your inventory when you respawn.
+- **Dropped:** it never despawns and can't be destroyed (lava, fire, explosions, cactus). Only you
+  can pick it up, and if it falls into the void it comes back to you.
+- **Other players** can carry it but can't fire it or change its form.
+- **One per player:** only your newest weapon is real. Binding a new one (crafting another, or
+  Recall) makes any older copy dissolve as soon as it's in your inventory, or lying in the world
+  while you're online. So Recall can't duplicate it.
 
 ## Skill tree
 

@@ -23,6 +23,8 @@ import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.WeaponForm;
 import com.jesse.jessemod.registry.ModAttachments;
 import com.jesse.jessemod.registry.ModComponents;
+import com.jesse.jessemod.soulbound.Binding;
+import com.jesse.jessemod.soulbound.Soulbound;
 import com.jesse.jessemod.registry.ModItems;
 import com.jesse.jessemod.skill.SkillData;
 import com.jesse.jessemod.skill.SkillManager;
@@ -89,6 +91,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 			testEvade(ctx);
 			testShield(ctx);
 			testLevitate(ctx);
+			testSoulbound(ctx); // last: it dies and respawns
 
 			ctx.takeScreenshot("jessemod_final_hud");
 
@@ -178,6 +181,114 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 	private float ammo() {
 		return server.computeOnServer(s -> PowerManager.get(player(s)).ammo);
+	}
+
+	// ---- Soulbound Service Weapon ------------------------------------------------
+
+	private ItemEntity droppedWeapon(MinecraftServer s) {
+		List<ItemEntity> items = player(s).level().getEntitiesOfClass(ItemEntity.class, player(s).getBoundingBox().inflate(16),
+				i -> ServiceWeaponItem.isWeapon(i.getItem()));
+		return items.isEmpty() ? null : items.getFirst();
+	}
+
+	private boolean holdsCurrentWeapon(MinecraftServer s) {
+		ServerPlayer p = player(s);
+		for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+			ItemStack stack = p.getInventory().getItem(i);
+			if (ServiceWeaponItem.isWeapon(stack) && Soulbound.isCurrent(p, stack)) return true;
+		}
+		return false;
+	}
+
+	private int bondGeneration() {
+		return server.computeOnServer(s -> Soulbound.bond(player(s)).generation());
+	}
+
+	private void testSoulbound(ClientGameTestContext ctx) {
+		clearArena();
+		refill();
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[0]);
+		ctx.waitTicks(3);
+
+		// The weapon bound itself to whoever held it first.
+		check(server.computeOnServer(s -> {
+			Binding b = Soulbound.binding(player(s).getMainHandItem());
+			return b != null && b.owner().equals(player(s).getUUID()) && Soulbound.isCurrent(player(s), player(s).getMainHandItem());
+		}), "the held weapon should be bound to the player as their current weapon");
+		int generation = bondGeneration();
+
+		// Dropped: indestructible, and caught on its way into the void and handed back.
+		ctx.getInput().pressKey(options -> options.keyDrop);
+		ctx.waitTicks(5);
+		check(server.computeOnServer(s -> droppedWeapon(s) != null), "Q should drop the weapon as an item");
+		check(server.computeOnServer(s -> {
+			ItemEntity item = droppedWeapon(s);
+			item.hurtServer(player(s).level(), player(s).level().damageSources().lava(), 1000f);
+			return item.isAlive() && item.isInvulnerable();
+		}), "a dropped bound weapon should survive lava");
+		server.runOnServer(s -> {
+			ItemEntity item = droppedWeapon(s);
+			item.teleportTo(item.getX(), player(s).level().getMinY() - 20, item.getZ());
+		});
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> holdsCurrentWeapon(s) && droppedWeapon(s) == null),
+				"a weapon falling into the void should come back to its owner");
+
+		// Recall: lose it, press Recall, a new one appears; the old copy then dissolves.
+		ItemStack lost = server.computeOnServer(s -> player(s).getMainHandItem().copy());
+		server.runOnServer(s -> player(s).getInventory().clearContent());
+		ctx.waitTicks(2);
+		ctx.getInput().pressKey(ModKeyMappings.RECALL);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> ServiceWeaponItem.isWeapon(player(s).getMainHandItem()) && holdsCurrentWeapon(s)),
+				"Recall should put a new weapon in the empty hand");
+		check(bondGeneration() == generation + 1, "Recall should make a new generation, got " + bondGeneration());
+		server.runOnServer(s -> player(s).getInventory().setItem(5, lost));
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> player(s).getInventory().getItem(5).isEmpty()), "the old copy should dissolve once it's back in the inventory");
+		ctx.getInput().pressKey(ModKeyMappings.RECALL);
+		ctx.waitTicks(4);
+		check(bondGeneration() == generation + 1, "Recall with the weapon already here should do nothing");
+
+		// Someone else's weapon doesn't fire.
+		Binding mine = server.computeOnServer(s -> Soulbound.binding(player(s).getMainHandItem()));
+		server.runOnServer(s -> player(s).getMainHandItem().set(ModComponents.BINDING, new Binding(UUID.randomUUID(), "Someone", 1)));
+		refill();
+		ctx.waitTicks(3);
+		float before = ammo();
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(4);
+		check(ammo() == before, "someone else's weapon must not fire, ammo " + before + " -> " + ammo());
+		server.runOnServer(s -> player(s).getMainHandItem().set(ModComponents.BINDING, mine));
+		ctx.waitTicks(3);
+
+		// Death: the weapon isn't dropped, and it's back after respawning. Skill bonuses (extra
+		// hearts here) must survive it too.
+		server.runCommand("jessemod skills set @a core_health 3");
+		ctx.waitTicks(2);
+		double maxHealthBefore = server.computeOnServer(s -> (double) player(s).getMaxHealth());
+		check(maxHealthBefore > 20.0, "Health 3 should give extra hearts, max health " + maxHealthBefore);
+		server.runCommand("kill @a");
+		ctx.waitTicks(5);
+		check(server.computeOnServer(s -> droppedWeapon(s) == null), "dying must not drop the bound weapon");
+		ctx.runOnClient(mc -> mc.player.respawn());
+		ctx.setScreen(() -> null);
+		ctx.waitTicks(20);
+		check(server.computeOnServer(s -> player(s).isAlive()), "the player should have respawned");
+		String state = server.computeOnServer(s -> "kept " + Soulbound.bond(player(s)).kept().size()
+				+ ", generation " + Soulbound.bond(player(s)).generation() + ", main hand " + player(s).getMainHandItem());
+		check(server.computeOnServer(s -> holdsCurrentWeapon(s)), "the weapon should be back after respawning (" + state + ")");
+		check(bondGeneration() == generation + 1, "dying must not make a new weapon generation");
+		double maxHealthAfter = server.computeOnServer(s -> (double) player(s).getMaxHealth());
+		check(maxHealthAfter == maxHealthBefore, "skill hearts should survive death: max health " + maxHealthBefore + " -> " + maxHealthAfter);
+
+		// Back to the arena for the final screenshots.
+		server.runCommand("effect give @a minecraft:resistance infinite 255 true");
+		server.runCommand("effect give @a minecraft:saturation infinite 255 true");
+		clearArena();
+		refill();
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[0]);
+		ctx.waitTicks(5);
 	}
 
 	// ---- Ability locks ---------------------------------------------------------

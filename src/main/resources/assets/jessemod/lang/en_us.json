@@ -236,5 +236,15 @@
 	"skill.jessemod.launch_power.desc.2": "Unlocks launching blocks from your inventory (Sneak + Launch)",
 	"skill.jessemod.launch_mastery": "Launch Mastery",
 	"skill.jessemod.launch_mastery.desc.1": "Hold up to 3 objects at once",
-	"skill.jessemod.launch_mastery.desc.2": "Pick up weakened mobs (at %s%% health or less) as Launch objects"
+	"skill.jessemod.launch_mastery.desc.2": "Pick up weakened mobs (at %s%% health or less) as Launch objects",
+
+	"key.jessemod.recall_weapon": "Recall Service Weapon",
+	"item.jessemod.service_weapon.bound": "Soulbound to %s",
+	"item.jessemod.service_weapon.unbound": "Soulbound: binds to the first player who holds it",
+	"message.jessemod.weapon_bound": "The Service Weapon is now bound to you",
+	"message.jessemod.weapon_not_yours": "This weapon is bound to %s",
+	"message.jessemod.weapon_dissolved": "An old copy of your weapon dissolved",
+	"message.jessemod.weapon_returned": "Your Service Weapon returns to you",
+	"message.jessemod.weapon_recalled": "Service Weapon recalled",
+	"message.jessemod.weapon_already_here": "Your Service Weapon is already with you"
 }

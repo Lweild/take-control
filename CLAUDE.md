@@ -85,6 +85,20 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
   `handleKeybinds` (vanilla discards them while an item is in use) and blocks mining/melee; while Launch objects
   are held it also turns right-click into "add object".
 
+**Soulbound weapon.** `soulbound/Soulbound` holds all of it. The stack carries a synced `jessemod:binding`
+component (`Binding`: owner UUID, name, generation); the player carries `ModAttachments.WEAPON_BOND`
+(`WeaponBond`: generation, last form, weapons kept through death; persistent, `copyOnDeath`, server only).
+Unbound stacks bind in `ServiceWeaponItem.inventoryTick`, and every binding bumps the generation, so only the
+newest stack is real: older ones dissolve in the owner's inventory tick or, as item entities, in
+`Soulbound.tick` while the owner is online. That's what makes Recall (`B`, `Recall` payload) dupe-proof.
+Death: `PlayerDropEquipmentMixin` (HEAD of `Player.dropEquipment`) moves the current weapon into the bond
+unless `KEEP_INVENTORY`; `Soulbound.tick` gives it back once the player is alive (done from
+`AFTER_RESPAWN` it never came back, as the gametest showed). Dropped: `ENTITY_LOAD` makes the item entity
+unlimited-lifetime, invulnerable (item entities only take damage through `isInvulnerableToBase`) and
+owner-only pickup (`setTarget`); `Soulbound.tick` catches it 8 blocks under the world before vanilla's void
+removal. Non-owners: `Soulbound.refuseIfNotOwner` in `WeaponFiring.onTrigger`, form switching, and
+`ClientWeaponController`.
+
 **Service Weapon look:** `assets/jessemod/items/service_weapon.json` is a `minecraft:select` on the
 `jessemod:weapon_form` component (case names = `WeaponForm` serialized ids), one model + 16x16 texture per form
 (`service_weapon_<form>`); `models/item/service_weapon.json` holds the shared hand transforms.

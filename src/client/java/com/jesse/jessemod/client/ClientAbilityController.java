@@ -268,6 +268,10 @@ public final class ClientAbilityController {
 			}
 		}
 
+		while (ModKeyMappings.RECALL.consumeClick()) {
+			ClientPlayNetworking.send(new ModPayloads.Recall());
+		}
+
 		while (ModKeyMappings.SHIELD.consumeClick()) {
 			// Lowering always works; raising needs the unlock (the server checks too).
 			if (!ShieldAbility.isShielded(player) && Unlocks.refuseIfLocked(player, Unlock.SHIELD)) continue;

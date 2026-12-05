@@ -11,6 +11,7 @@
 		"LivingEntityGravityMixin",
 		"MobAccessor",
 		"MobSetTargetMixin",
+		"PlayerDropEquipmentMixin",
 		"PlayerListMixin",
 		"PlayerFlyingSpeedMixin",
 		"ServerGamePacketListenerImplAccessor"

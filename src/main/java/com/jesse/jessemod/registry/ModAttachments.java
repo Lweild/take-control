@@ -4,6 +4,7 @@ import com.jesse.jessemod.JesseMod;
 import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.power.PowerState;
 import com.jesse.jessemod.skill.SkillData;
+import com.jesse.jessemod.soulbound.WeaponBond;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentSyncPredicate;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
@@ -44,6 +45,15 @@ public final class ModAttachments {
 			.copyOnDeath()
 			.syncWith(SkillData.STREAM_CODEC, AttachmentSyncPredicate.targetOnly())
 			.buildAndRegister(JesseMod.id("skills"));
+
+	/**
+	 * On a player: their soulbound weapon's generation, its last form, and weapons set aside at
+	 * death (see {@link com.jesse.jessemod.soulbound.Soulbound}). Saved and kept on death; server only.
+	 */
+	public static final AttachmentType<WeaponBond> WEAPON_BOND = AttachmentRegistry.<WeaponBond>builder()
+			.persistent(WeaponBond.CODEC)
+			.copyOnDeath()
+			.buildAndRegister(JesseMod.id("weapon_bond"));
 
 	public static void init() {}
 }
