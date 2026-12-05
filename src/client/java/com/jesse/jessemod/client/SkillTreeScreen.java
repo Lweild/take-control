@@ -1,0 +1,451 @@
+package com.jesse.jessemod.client;
+
+import com.jesse.jessemod.network.ModPayloads;
+import com.jesse.jessemod.power.PowerConfig;
+import com.jesse.jessemod.registry.ModItems;
+import com.jesse.jessemod.skill.SkillBranch;
+import com.jesse.jessemod.skill.SkillData;
+import com.jesse.jessemod.skill.SkillNode;
+import com.jesse.jessemod.skill.SkillTree;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.Mth;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import org.joml.Matrix3x2fStack;
+
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The skill tree (Skill Tree key, K by default). Four branches around an always-unlocked centre,
+ * clockwise from the top: Core, Defensive, Weapon, Offensive. Each branch has the same shape
+ * (see {@link SkillNode}): node 1 next to the centre, 2 and 3 to its sides, then 4 and 5 outward.
+ * <p>
+ * Clicking a node that can be upgraded asks the server to spend a point; the screen just draws
+ * the synced {@link SkillData}, so it updates itself when the server answers. The whole tree is
+ * laid out in fixed "tree units" and scaled down to fit small windows.
+ */
+public class SkillTreeScreen extends Screen {
+	/** Distance between neighbouring nodes, in tree units (pixels at scale 1). */
+	private static final int UNIT = 26;
+	private static final int NODE = 22;
+	private static final int HALF = NODE / 2;
+	private static final int LINE_WIDTH = 2;
+	/** Half the tree's size in tree units, labels included (for fitting it on screen). */
+	private static final int TREE_HALF_HEIGHT = 4 * UNIT + HALF + 20;
+	private static final int TREE_HALF_WIDTH = 4 * UNIT + HALF + 40;
+	private static final int HEADER = 34;
+	private static final int FOOTER = 32;
+	/** Ticks the Reset button waits for its confirming second click. */
+	private static final int RESET_CONFIRM_TICKS = 60;
+
+	private static final int COLOR_PANEL = 0xE0101418;
+	private static final int COLOR_LOCKED = 0xFF3A3F47;
+	private static final int COLOR_LINE_LOCKED = 0xFF2A2E35;
+	private static final int COLOR_DIM_ICON = 0xB0101418;
+	private static final int COLOR_PIP_EMPTY = 0xFF2A2E35;
+	private static final int COLOR_TEXT = 0xFFFFFFFF;
+	private static final int COLOR_SUBTEXT = 0xFFB0B8C0;
+
+	private static final Map<SkillNode, ItemStack> ICONS = new EnumMap<>(SkillNode.class);
+
+	private Button resetButton;
+	private int resetConfirm;
+	private float scale = 1f;
+	private int centerX;
+	private int centerY;
+
+	public SkillTreeScreen() {
+		super(Component.translatable("screen.jessemod.skill_tree"));
+	}
+
+	private static ItemStack icon(SkillNode node) {
+		if (ICONS.isEmpty()) {
+			ICONS.put(SkillNode.CORE_SPEED, new ItemStack(Items.SUGAR));
+			ICONS.put(SkillNode.CORE_ENERGY, new ItemStack(Items.PRISMARINE_CRYSTALS));
+			ICONS.put(SkillNode.CORE_ENERGY_REGEN, new ItemStack(Items.GLOWSTONE_DUST));
+			ICONS.put(SkillNode.CORE_HEALTH, new ItemStack(Items.GOLDEN_APPLE));
+			ICONS.put(SkillNode.CORE_MASTERY, new ItemStack(Items.NETHER_STAR));
+			ICONS.put(SkillNode.EVADE, new ItemStack(Items.FEATHER));
+			ICONS.put(SkillNode.EVADE_MASTERY, new ItemStack(Items.RABBIT_FOOT));
+			ICONS.put(SkillNode.PROJECTILE_SLOW, new ItemStack(Items.COBWEB));
+			ICONS.put(SkillNode.SHIELD, new ItemStack(Items.SHIELD));
+			ICONS.put(SkillNode.DEFENSIVE_MASTERY, new ItemStack(Items.PHANTOM_MEMBRANE));
+			ICONS.put(SkillNode.WEAPON_FORMS, new ItemStack(ModItems.SERVICE_WEAPON));
+			ICONS.put(SkillNode.WEAPON_AMMO, new ItemStack(Items.GUNPOWDER));
+			ICONS.put(SkillNode.WEAPON_DAMAGE, new ItemStack(Items.BLAZE_POWDER));
+			ICONS.put(SkillNode.WEAPON_COOLING, new ItemStack(Items.BLUE_ICE));
+			ICONS.put(SkillNode.WEAPON_ULTIMATE, new ItemStack(Items.END_CRYSTAL));
+			ICONS.put(SkillNode.SEIZE, new ItemStack(Items.LEAD));
+			ICONS.put(SkillNode.LAUNCH_EFFICIENCY, new ItemStack(Items.EMERALD));
+			ICONS.put(SkillNode.LAUNCH_PROJECTILES, new ItemStack(Items.ARROW));
+			ICONS.put(SkillNode.LAUNCH_POWER, new ItemStack(Items.ANVIL));
+			ICONS.put(SkillNode.LAUNCH_MASTERY, new ItemStack(Items.HEAVY_CORE));
+		}
+		return ICONS.get(node);
+	}
+
+	// ---- Layout -------------------------------------------------------------------
+
+	/** Outward direction of a branch on screen (x, y): Core up, then clockwise. */
+	private static int[] direction(SkillBranch branch) {
+		return switch (branch) {
+			case CORE -> new int[] {0, -1};
+			case DEFENSIVE -> new int[] {1, 0};
+			case WEAPON -> new int[] {0, 1};
+			case OFFENSIVE -> new int[] {-1, 0};
+		};
+	}
+
+	/**
+	 * A node's centre in tree units. Along the branch: node 1 at 2, node 4 at 3, node 5 at 4;
+	 * nodes 2 and 3 sit one unit to either side of node 1 (clockwise side = 3), which keeps them
+	 * clear of the neighbouring branch's side nodes.
+	 */
+	private static int[] position(SkillNode node) {
+		int[] d = direction(node.branch);
+		int px = -d[1];
+		int py = d[0]; // d turned a quarter clockwise
+		int along = switch (node.index) {
+			case 1, 2, 3 -> 2;
+			case 4 -> 3;
+			default -> 4;
+		};
+		int side = node.index == 2 ? -1 : node.index == 3 ? 1 : 0;
+		return new int[] {(d[0] * along + px * side) * UNIT, (d[1] * along + py * side) * UNIT};
+	}
+
+	@Override
+	protected void init() {
+		int top = HEADER;
+		int bottom = height - FOOTER;
+		centerX = width / 2;
+		centerY = (top + bottom) / 2;
+		scale = Math.min(1f, Math.min((bottom - top) / (2f * TREE_HALF_HEIGHT), (width - 16) / (2f * TREE_HALF_WIDTH)));
+
+		int buttonY = height - FOOTER + 6;
+		resetButton = addRenderableWidget(Button.builder(Component.translatable("screen.jessemod.skill_tree.reset"), b -> onReset())
+				.bounds(width / 2 - 154, buttonY, 150, 20).build());
+		addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
+				.bounds(width / 2 + 4, buttonY, 150, 20).build());
+		resetConfirm = 0;
+		updateResetButton();
+	}
+
+	private void onReset() {
+		if (resetConfirm > 0) {
+			ClientPlayNetworking.send(new ModPayloads.ResetSkills());
+			resetConfirm = 0;
+		} else {
+			resetConfirm = RESET_CONFIRM_TICKS;
+		}
+		updateResetButton();
+	}
+
+	private void updateResetButton() {
+		LocalPlayer player = minecraft.player;
+		resetButton.active = player != null && SkillTree.data(player).spent() > 0;
+		resetButton.setMessage(resetConfirm > 0
+				? Component.translatable("screen.jessemod.skill_tree.reset_confirm").withStyle(ChatFormatting.RED)
+				: Component.translatable("screen.jessemod.skill_tree.reset"));
+	}
+
+	@Override
+	public void tick() {
+		if (resetConfirm > 0) resetConfirm--;
+		updateResetButton();
+	}
+
+	@Override
+	public boolean isPauseScreen() {
+		return false;
+	}
+
+	@Override
+	public boolean keyPressed(KeyEvent event) {
+		// The key that opens the tree closes it too.
+		if (ModKeyMappings.SKILL_TREE.matches(event)) {
+			onClose();
+			return true;
+		}
+		return super.keyPressed(event);
+	}
+
+	// ---- Input --------------------------------------------------------------------
+
+	/** The node under the mouse, or null (0 = the centre is reported as null too). */
+	private SkillNode nodeAt(double mouseX, double mouseY) {
+		double tx = (mouseX - centerX) / scale;
+		double ty = (mouseY - centerY) / scale;
+		for (SkillNode node : SkillNode.values()) {
+			int[] p = position(node);
+			if (Math.abs(tx - p[0]) <= HALF && Math.abs(ty - p[1]) <= HALF) return node;
+		}
+		return null;
+	}
+
+	private boolean overCenter(double mouseX, double mouseY) {
+		return Math.abs((mouseX - centerX) / scale) <= HALF && Math.abs((mouseY - centerY) / scale) <= HALF;
+	}
+
+	@Override
+	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+		if (event.button() == 0 && minecraft.player != null) {
+			SkillNode node = nodeAt(event.x(), event.y());
+			if (node != null) {
+				// Only ask when it can work; the tooltip already says why it can't.
+				if (SkillTree.data(minecraft.player).canUpgrade(node)) {
+					ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(node.ordinal()));
+					minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1f));
+				}
+				return true;
+			}
+		}
+		return super.mouseClicked(event, doubleClick);
+	}
+
+	// ---- Drawing ------------------------------------------------------------------
+
+	@Override
+	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+		LocalPlayer player = minecraft.player;
+		if (player == null) return;
+		SkillData data = SkillTree.data(player);
+		float time = player.tickCount + partialTick;
+
+		drawHeader(g, player, data);
+
+		Matrix3x2fStack pose = g.pose();
+		pose.pushMatrix();
+		pose.translate(centerX, centerY);
+		pose.scale(scale);
+		for (SkillNode node : SkillNode.values()) drawLink(g, data, node);
+		drawCenter(g);
+		SkillNode hovered = nodeAt(mouseX, mouseY);
+		for (SkillNode node : SkillNode.values()) drawNodeBox(g, data, node, node == hovered, time);
+		for (SkillNode node : SkillNode.values()) {
+			int[] p = position(node);
+			g.item(icon(node), p[0] - 8, p[1] - 8);
+		}
+		// Items render in their own pass: start a new layer so the dimming and pips land on top.
+		g.nextStratum();
+		for (SkillNode node : SkillNode.values()) drawNodeOverlay(g, data, node);
+		for (SkillBranch branch : SkillBranch.values()) drawBranchLabel(g, branch);
+		pose.popMatrix();
+
+		super.extractRenderState(g, mouseX, mouseY, partialTick);
+
+		if (hovered != null) {
+			g.setComponentTooltipForNextFrame(font, tooltip(player, data, hovered), mouseX, mouseY);
+		} else if (overCenter(mouseX, mouseY)) {
+			g.setComponentTooltipForNextFrame(font, List.of(
+					Component.translatable("screen.jessemod.skill_tree.center").withStyle(ChatFormatting.WHITE),
+					Component.translatable("screen.jessemod.skill_tree.center.desc").withStyle(ChatFormatting.GRAY)), mouseX, mouseY);
+		}
+	}
+
+	private void drawHeader(GuiGraphicsExtractor g, LocalPlayer player, SkillData data) {
+		g.centeredText(font, title, width / 2, 6, COLOR_TEXT);
+		Component points = Component.translatable("screen.jessemod.skill_tree.points",
+				Component.literal(Integer.toString(data.points())).withStyle(data.points() > 0 ? ChatFormatting.GREEN : ChatFormatting.GRAY),
+				data.spent(), SkillNode.TOTAL_LEVELS);
+		g.centeredText(font, points, width / 2, 18, COLOR_SUBTEXT);
+		if (player.isCreative()) {
+			g.text(font, Component.translatable("screen.jessemod.skill_tree.creative"), 6, 6, 0xFFFFD060);
+		}
+	}
+
+	/** The line from a node's parent (or the centre) out to it: lit once the parent is maxed. */
+	private static void drawLink(GuiGraphicsExtractor g, SkillData data, SkillNode node) {
+		int[] to = position(node);
+		int[] from = node.parent() == null ? new int[] {0, 0} : position(node.parent());
+		int color = data.prerequisitesMet(node) ? node.branch.color : COLOR_LINE_LOCKED;
+		// Every link is horizontal or vertical, so a fill is enough.
+		int x0 = Math.min(from[0], to[0]) - LINE_WIDTH / 2;
+		int x1 = Math.max(from[0], to[0]) + (LINE_WIDTH + 1) / 2;
+		int y0 = Math.min(from[1], to[1]) - LINE_WIDTH / 2;
+		int y1 = Math.max(from[1], to[1]) + (LINE_WIDTH + 1) / 2;
+		g.fill(x0, y0, x1, y1, color);
+	}
+
+	private void drawCenter(GuiGraphicsExtractor g) {
+		g.fill(-HALF - 1, -HALF - 1, HALF + 1, HALF + 1, 0xFF000000);
+		g.fill(-HALF, -HALF, HALF, HALF, COLOR_PANEL);
+		g.outline(-HALF, -HALF, NODE, NODE, 0xFFE0E0E0);
+		g.item(new ItemStack(Items.ENDER_EYE), -8, -8);
+	}
+
+	private static void drawNodeBox(GuiGraphicsExtractor g, SkillData data, SkillNode node, boolean hovered, float time) {
+		int[] p = position(node);
+		int x = p[0] - HALF;
+		int y = p[1] - HALF;
+		int level = data.level(node);
+		int border;
+		if (data.isMaxed(node)) {
+			border = node.branch.color;
+		} else if (data.canUpgrade(node)) {
+			// Can take a point right now: pulse between the branch colour and white.
+			float pulse = 0.5f + 0.5f * Mth.sin(time * 0.25f);
+			border = mix(node.branch.color, 0xFFFFFFFF, pulse * 0.6f);
+		} else if (level > 0) {
+			border = mix(node.branch.color, 0xFF000000, 0.35f);
+		} else {
+			border = COLOR_LOCKED;
+		}
+		if (hovered) border = mix(border, 0xFFFFFFFF, 0.4f);
+		g.fill(x - 1, y - 1, x + NODE + 1, y + NODE + 1, 0xFF000000);
+		int background = data.isMaxed(node) ? mix(node.branch.color, 0xFF101418, 0.72f) : COLOR_PANEL;
+		g.fill(x, y, x + NODE, y + NODE, background);
+		g.outline(x, y, NODE, NODE, border);
+		if (data.isMaxed(node)) g.outline(x + 1, y + 1, NODE - 2, NODE - 2, mix(border, 0xFF000000, 0.4f));
+	}
+
+	/** Dims nodes whose path isn't open yet, and draws one pip per level under each node. */
+	private static void drawNodeOverlay(GuiGraphicsExtractor g, SkillData data, SkillNode node) {
+		int[] p = position(node);
+		if (!data.prerequisitesMet(node)) {
+			g.fill(p[0] - 8, p[1] - 8, p[0] + 8, p[1] + 8, COLOR_DIM_ICON);
+		}
+		int pipWidth = 4;
+		int gap = 1;
+		int total = node.maxLevel * pipWidth + (node.maxLevel - 1) * gap;
+		int x = p[0] - total / 2;
+		int y = p[1] + HALF + 2;
+		for (int i = 0; i < node.maxLevel; i++) {
+			int color = i < data.level(node) ? node.branch.color : COLOR_PIP_EMPTY;
+			g.fill(x - 1, y - 1, x + pipWidth + 1, y + 3, 0xFF000000);
+			g.fill(x, y, x + pipWidth, y + 2, color);
+			x += pipWidth + gap;
+		}
+	}
+
+	/** Branch name just past its outermost node (above it for the side branches, so it stays on screen). */
+	private void drawBranchLabel(GuiGraphicsExtractor g, SkillBranch branch) {
+		int[] d = direction(branch);
+		int[] outer = position(SkillNode.get(branch, 5));
+		Component name = branch.displayName();
+		int y;
+		if (d[1] < 0) {
+			y = outer[1] - HALF - 4 - font.lineHeight;
+		} else if (d[1] > 0) {
+			y = outer[1] + HALF + 7;
+		} else {
+			y = outer[1] - HALF - 3 - font.lineHeight;
+		}
+		g.centeredText(font, name, outer[0], y, branch.color);
+	}
+
+	// ---- Tooltip ------------------------------------------------------------------
+
+	private static List<Component> tooltip(LocalPlayer player, SkillData data, SkillNode node) {
+		List<Component> lines = new ArrayList<>();
+		int level = data.level(node);
+		lines.add(node.displayName().copy().withColor(node.branch.color & 0xFFFFFF)
+				.append(Component.literal("  " + level + "/" + node.maxLevel).withStyle(ChatFormatting.GRAY)));
+		for (int l = 1; l <= node.maxLevel; l++) {
+			ChatFormatting style = l <= level ? ChatFormatting.WHITE
+					: l == level + 1 ? ChatFormatting.YELLOW : ChatFormatting.DARK_GRAY;
+			boolean first = true;
+			for (Component line : describe(node, l)) {
+				MutableComponent prefix = node.maxLevel > 1 && first
+						? Component.translatable("screen.jessemod.skill_tree.level", l)
+						: Component.literal(node.maxLevel > 1 ? "     " : "");
+				lines.add(prefix.append(line).withStyle(style));
+				first = false;
+			}
+		}
+		lines.add(Component.empty());
+		if (data.isMaxed(node)) {
+			lines.add(Component.translatable("screen.jessemod.skill_tree.maxed").withStyle(ChatFormatting.GREEN));
+		} else if (!data.prerequisitesMet(node)) {
+			lines.add(Component.translatable("screen.jessemod.skill_tree.requires", node.parent().displayName())
+					.withStyle(ChatFormatting.RED));
+		} else if (data.points() <= 0) {
+			lines.add(Component.translatable("screen.jessemod.skill_tree.no_points").withStyle(ChatFormatting.RED));
+		} else {
+			lines.add(Component.translatable("screen.jessemod.skill_tree.click").withStyle(ChatFormatting.GREEN));
+		}
+		if (player.isCreative()) {
+			lines.add(Component.translatable("screen.jessemod.skill_tree.creative").withStyle(ChatFormatting.GOLD));
+		}
+		return lines;
+	}
+
+	/** What level {@code level} (1-based) of a node gives, one or more lines. */
+	private static List<Component> describe(SkillNode node, int level) {
+		int i = level - 1;
+		return switch (node) {
+			case CORE_SPEED -> desc(node, pct(SkillTree.SPEED_BONUS[i]));
+			case CORE_ENERGY -> desc(node, pct(SkillTree.MAX_ENERGY_BONUS[i]));
+			case CORE_ENERGY_REGEN -> desc(node, pct(SkillTree.ENERGY_REGEN_BONUS[i]));
+			case CORE_HEALTH -> desc(node, SkillTree.HEALTH_BONUS_HEARTS[i]);
+			case CORE_MASTERY -> List.of(
+					line(node, 1),
+					line(node, 2, pct(SkillTree.MASTERY_MAX_ENERGY_BONUS), pct(SkillTree.MASTERY_SPEED_BONUS),
+							pct(SkillTree.MASTERY_ENERGY_REGEN_BONUS)));
+			case EVADE -> desc(node, number(SkillTree.EVADE_DISTANCE[i]));
+			case EVADE_MASTERY -> desc(node, pct(SkillTree.EVADE_COST_DISCOUNT[i]), pct(SkillTree.EVADE_AMMO_BACK[i]));
+			case PROJECTILE_SLOW -> desc(node, pct(SkillTree.PROJECTILE_SLOW[i]));
+			case SHIELD -> desc(node, number(SkillTree.SHIELD_DURABILITY[i]));
+			case DEFENSIVE_MASTERY -> List.of(line(node, 1), line(node, 2));
+			case WEAPON_FORMS -> List.of(line(node, level));
+			case WEAPON_AMMO -> desc(node, pct(SkillTree.MAX_AMMO_BONUS[i]));
+			case WEAPON_DAMAGE -> desc(node, pct(SkillTree.WEAPON_DAMAGE_BONUS[i]));
+			case WEAPON_COOLING -> level >= SkillTree.NO_OVERHEAT_LEVEL
+					? List.of(desc(node, pct(SkillTree.AMMO_REGEN_BONUS[i])).getFirst(), line(node, 2))
+					: desc(node, pct(SkillTree.AMMO_REGEN_BONUS[i]));
+			case WEAPON_ULTIMATE -> List.of(
+					line(node, 1),
+					line(node, 2, SkillTree.SHATTER_EXTRA_PELLETS),
+					line(node, 3),
+					line(node, 4, number(SkillTree.PIERCE_FIRE_COOLDOWN / 20f)),
+					line(node, 5, number(SkillTree.CHARGE_SPEED_MULTIPLIER), number(SkillTree.CHARGE_BLAST_RADIUS_MULTIPLIER),
+							pct(SkillTree.CHARGE_DAMAGE_BONUS)));
+			case SEIZE -> desc(node, pct(SkillTree.SEIZE_HEALTH_FRACTION[i]));
+			case LAUNCH_EFFICIENCY -> desc(node, pct(SkillTree.LAUNCH_COST_DISCOUNT[i]));
+			case LAUNCH_PROJECTILES -> desc(node, pct(SkillTree.PROJECTILE_DAMAGE_BONUS[i]));
+			case LAUNCH_POWER -> level == 1
+					? List.of(desc(node, pct(SkillTree.LAUNCH_DAMAGE_BONUS[i])).getFirst(), line(node, 2))
+					: desc(node, pct(SkillTree.LAUNCH_DAMAGE_BONUS[i]));
+			case LAUNCH_MASTERY -> List.of(line(node, 1), line(node, 2, pct(PowerConfig.LAUNCH_MOB_HEALTH_FRACTION)));
+		};
+	}
+
+	/** {@code skill.jessemod.<id>.desc} with the level's numbers. */
+	private static List<Component> desc(SkillNode node, Object... args) {
+		return List.of(Component.translatable("skill.jessemod." + node.getSerializedName() + ".desc", args));
+	}
+
+	/** {@code skill.jessemod.<id>.desc.<n>}: one of a node's fixed lines. */
+	private static Component line(SkillNode node, int n, Object... args) {
+		return Component.translatable("skill.jessemod." + node.getSerializedName() + ".desc." + n, args);
+	}
+
+	private static String pct(float fraction) {
+		return Integer.toString(Math.round(fraction * 100f));
+	}
+
+	private static String number(double value) {
+		return value == Math.rint(value) ? Long.toString(Math.round(value)) : String.format("%.1f", value);
+	}
+
+	private static int mix(int a, int b, float t) {
+		int r = Math.round(((a >> 16) & 0xFF) * (1 - t) + ((b >> 16) & 0xFF) * t);
+		int gr = Math.round(((a >> 8) & 0xFF) * (1 - t) + ((b >> 8) & 0xFF) * t);
+		int bl = Math.round((a & 0xFF) * (1 - t) + (b & 0xFF) * t);
+		return 0xFF000000 | (r << 16) | (gr << 8) | bl;
+	}
+}

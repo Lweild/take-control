@@ -4,7 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Fabric mod (mod id `jessemod`) for **Minecraft 26.2** adding paranatural combat powers: a
 shape-shifting Service Weapon (Grip / Shatter / Spin / Pierce / Charge) on regenerating ammo,
-and Launch / Seize / Evade / Levitate / Shield on regenerating energy. Player-facing controls, numbers and
+and Launch / Seize / Evade / Levitate / Shield on regenerating energy, unlocked and upgraded
+through a skill tree. Player-facing controls, numbers and
 the "Planned for later" TODO list live in `README.md`; keep them in sync with behaviour changes.
 
 ## Commands
@@ -29,6 +30,10 @@ export JAVA_HOME="$HOME/.jdks/temurin-25.0.5.1"
   On failure, read the `AssertionError` line and `build/run/clientGameTest/crash-reports/`; screenshots
   land in `build/run/clientGameTest/screenshots/` (view them to check HUD/visuals).
 - Run long Gradle commands with stdin redirected (`< /dev/null`) so nothing can hang waiting for input.
+- **Cloud sessions** (Linux container): JDK 25 is at `/usr/lib/jvm/java-25-openjdk-amd64`, `./gradlew` may lack
+  the exec bit (run `bash ./gradlew`), and `deploy_mods_dir` is a Windows path, so compile with
+  `compileJava compileClientJava compileGametestJava --no-configuration-cache` instead of `build`.
+  Don't run the gametest there unless asked (it needs a display).
 
 ## Working with the 26.2 API
 
@@ -60,8 +65,9 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
   With Sneak held (the client sends the flag in the `Evade` packet) it is a parry instead: `PowerState.parryTicks` window,
   hits cancelled via Fabric `ServerLivingEntityEvents.ALLOW_DAMAGE`, projectiles bounced via vanilla's `Entity.deflection`
   hook (`EntityDeflectionMixin`). Half the cost up front, the other half once on the first block (`parryLanded`).
-- **Shield:** durability lives only in the client-synced `ModAttachments.SHIELD` attachment (absent = down), so the
-  server checks, every client's bubble and the owner's HUD read one value (`ShieldAbility.durability`, both sides).
+- **Shield:** durability lives only in the client-synced `ModAttachments.SHIELD` attachment (`ShieldAbility.Charge`:
+  left + the max it was raised with; absent = down), so the server checks, every client's bubble and the owner's HUD
+  read one value (`ShieldAbility.durability` / `fraction`, both sides).
   Hits are absorbed in `ALLOW_DAMAGE`, registered *after* the parry; cancelling skips vanilla's hurt cooldown, so
   `ShieldAbility.allowDamage` re-implements it (`invulnerableTime` / `lastHurt` via `LivingEntityAccessor`).
   It's a defensive stance: `ShieldAbility.refuseIfShielded` (both sides; shows "Lower your shield first") gates
@@ -90,9 +96,10 @@ Out of combat (vanilla `lastHurtMob`/`lastHurtByMob` timestamps + target) they f
 Client glow (Launch targets orange, seized mobs blue) goes through `ClientAbilityController.glowColor`.
 
 **Launch objects.** `entity/LaunchedBlockEntity` has a synced *kind*: world block, mob body (synced entity-type id;
-the mob is killed on pickup), arrow (same id field, drawn by the arrow's renderer), or inventory block. The server-only
-`returnStack` is what cancel gives back (arrow pickup item / the consumed block item). Arrows and dense objects hit
-mobs behind their target (`hitCollateral`, mobs only). Sneak + Launch picks the hotbar slot via `LaunchAbility.findInventoryBlockSlot`.
+the mob is killed on pickup), caught projectile (same id field, drawn by the projectile's own renderer; which ones is the
+`jessemod:launchable_projectiles` entity tag), or inventory block. The server-only `returnStack` is what cancel gives
+back (arrow pickup item / the consumed block item). Projectiles and dense objects hit mobs behind their target
+(`hitCollateral`, mobs only). Damage goes through `impactDamage(owner)` so Launch skills apply. Sneak + Launch picks the hotbar slot via `LaunchAbility.findInventoryBlockSlot`.
 The entity type is `noSave`, so anything it carries must be settled synchronously when its owner leaves:
 `LaunchAbility.settleAll` runs from `PlayerListMixin` (logout, before vanilla saves the player), `SERVER_STOPPING` and
 `AFTER_PLAYER_CHANGE_LEVEL`. Modes HELD / LAUNCHED / RETURNING; it runs the same movement
@@ -102,24 +109,33 @@ code on client and server for lag-free following, and only the server resolves h
 mob drawn by its own vanilla renderer. Damage density comes from the data tags
 `data/jessemod/tags/{block,entity_type}/dense_launchables.json` (`entity/LaunchDamage`).
 
-**Unlocks (ability locks).** `power/Unlock` lists what can be locked; `power/Unlocks` holds the checks.
-The set lives in `ModAttachments.UNLOCKS` (persistent, `copyOnDeath`, synced to the owner only), so
-`Unlocks.has(player, …)` works on both sides; absent = starting kit (Grip + basic Launch). Creative bypasses
-locks. Server entry points early-return with `Unlocks.refuseIfLocked` ("Locked: …" on the action bar);
-Launch checks sit inside the shared `findArrow` / `isPickableMob` and `Unlocks.maxHeld`, so the client
-outline agrees. Lowering the Shield and Cancel Launch are never locked. `/jessemod skills` (`command/SkillsCommand`,
-op level 2) grants/revokes; `Unlocks.revoke` calls `onRevoked`, which stops a power in use and refunds it (shield down via
-`ShieldAbility.lowerWithFullRefund`, `LaunchAbility.cancel`, weapon to Grip, `SeizeAbility.dismissAllies`).
-The client checks the same `Unlocks` before sending (`ClientAbilityController` keys/prompts, `ClientFormWheel`,
-`ClientWeaponController`, `ClientLevitation`, which must gate itself since it runs the physics). The gametest starts
-with `testLocks`, which ends with `/jessemod skills unlock @a all` for the rest of the tests. Skill tree
-(costs, points, screen) and personal mods are still in design: don't implement them without asking.
+**Skill tree.** `skill/SkillNode` (20 nodes: 4 `SkillBranch`es x 5, each node's parent is fixed: 2/3/4 -> 1, 5 -> 4)
+and `skill/SkillData` (immutable levels + unspent points, capped so spent + unspent <= 52) live in
+`ModAttachments.SKILLS` (persistent, `copyOnDeath`, synced to the owner only; absent = empty tree), so both sides
+read the same tree. **Every number** is in `skill/SkillTree` (hardcoded arrays, not config) together with the
+per-player queries (`maxEnergy`, `evadeCost`, `weaponDamageMultiplier`, `fireMode`...); creative counts as maxed
+(`SkillTree.level`). Bonuses are additive and multiply the remaining `PowerConfig` bases. `skill/SkillManager` is
+the server side: `set` (the only way to change a tree: tears down lost powers via `Unlocks.onRevoked`, clamps
+ammo/energy/shield to the new maxima), `tryUpgrade`/`reset` (from the `SpendSkillPoint`/`ResetSkills` payloads of
+`client/SkillTreeScreen`), the speed/health attribute modifiers (reconciled every tick; the FOV mixin divides the
+speed one back out) and the Core mastery food-on-kill. `power/Unlock` maps each unlock to a node + level and
+`power/Unlocks.has` just compares levels. Server entry points early-return with `Unlocks.refuseIfLocked`
+("Locked: …"); Launch checks sit inside the shared `findProjectile` / `isPickableMob` and `Unlocks.maxHeld`, so the
+client outline agrees. Lowering the Shield and Cancel Launch are never locked. The client checks the same `Unlocks`
+before sending (`ClientAbilityController`, `ClientFormWheel`, `ClientWeaponController`, `ClientLevitation`, which must
+gate itself since it runs the physics). `/jessemod skills` (`command/SkillsCommand`, op level 2) gives points, sets
+levels, maxes and resets; how points are earned in play isn't designed yet, so ask before adding a source. The gametest
+starts with `testLocks` (+ `testSkillTree`), which ends by `set`-ting a kit that unlocks every ability at levels
+matching the old defaults (no stat skills), so the later tests keep base numbers.
 
 **Shared logic** used by both the client highlight/prompts and the server checks lives in common code so they
-can't disagree: `LaunchAbility.isLaunchable` / `isPickableMob`, `SeizeAbility.isSeizableType` / `isWeakEnough`,
-`power/Targeting`, `power/Hitscan.canHit`.
+can't disagree: `LaunchAbility.isLaunchable` / `isPickableMob` / `isPickableProjectile`, `SeizeAbility.isSeizableType` /
+`isWeakEnough`, `power/Targeting`, `power/Hitscan.canHit`, and every `SkillTree` query (the HUD ammo ring, energy bar
+and charge arcs use the same per-player maxima, costs and fire modes as the server).
 
-**Tuning / config:** defaults are in `power/PowerConfig.java` and the `power/WeaponForm` enum. Player-tunable
+**Tuning / config:** defaults are in `power/PowerConfig.java` and the `power/WeaponForm` enum; skill tree numbers
+are in `skill/SkillTree` and are not configurable (Evade distance, Shield durability and the Seize threshold moved
+there from the config). Player-tunable
 values are the *non-final* `PowerConfig` fields plus `WeaponForm.ammoCost/damage`; `config/JesseModConfig` loads
 `config/jessemod.json` at init and `apply()`s into them (clamping ranges). The server sends its config to each
 joining client (`ConfigSync`), the client restores its own on disconnect. The settings screen is

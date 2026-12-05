@@ -8,6 +8,7 @@ import com.jesse.jessemod.power.PowerState;
 import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.registry.ModAttachments;
+import com.jesse.jessemod.skill.SkillTree;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
@@ -23,6 +24,7 @@ import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.monster.ElderGuardian;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.warden.Warden;
+import net.minecraft.world.entity.player.Player;
 
 import java.util.Collections;
 import java.util.Set;
@@ -76,14 +78,13 @@ public final class SeizeAbility {
 	}
 
 	/**
-	 * Is this mob hurt badly enough to be seized? Called by the server when the key
-	 * is pressed AND by the client every tick to decide whether to show the
-	 * "[key] Seize" prompt, so it may only read data the client also has
-	 * (health, max health, entity type, effects).
+	 * Is this mob hurt badly enough for {@code player} to seize it? Called by the server when the
+	 * key is pressed AND by the client every tick to decide whether to show the "[key] Seize"
+	 * prompt, so it may only read data the client also has (health, max health, the player's skills).
 	 */
-	public static boolean isWeakEnough(Mob mob) {
-		// Low health = at or below 30% of max by default (e.g. 6 HP for a 20-HP zombie).
-		return mob.getHealth() <= mob.getMaxHealth() * PowerConfig.SEIZE_HEALTH_FRACTION;
+	public static boolean isWeakEnough(Player player, Mob mob) {
+		// At or below 10 / 20 / 30% of max by Seize level (e.g. 6 HP for a 20-HP zombie at level 3).
+		return mob.getHealth() <= mob.getMaxHealth() * SkillTree.seizeHealthFraction(player);
 	}
 
 	// ---- Seizing --------------------------------------------------------------
@@ -95,7 +96,7 @@ public final class SeizeAbility {
 		if (!(entity instanceof Mob mob) || !isSeizableType(mob)) return;
 		if (mob.distanceTo(player) > PowerConfig.SEIZE_RANGE || !player.hasLineOfSight(mob)) return;
 
-		if (!isWeakEnough(mob)) {
+		if (!isWeakEnough(player, mob)) {
 			player.sendOverlayMessage(Component.translatable("message.jessemod.seize_too_strong").withStyle(ChatFormatting.RED));
 			return;
 		}

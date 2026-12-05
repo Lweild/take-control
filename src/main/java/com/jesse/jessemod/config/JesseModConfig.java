@@ -79,7 +79,6 @@ public final class JesseModConfig {
 
 	// ---- Seize ----------------------------------------------------------------
 	public float seizeCost = PowerConfig.SEIZE_COST;
-	public float seizeHealthPercent = PowerConfig.SEIZE_HEALTH_FRACTION * 100f;
 	public int seizeMaxAllies = PowerConfig.SEIZE_MAX_ALLIES;
 	public double seizeRange = PowerConfig.SEIZE_RANGE;
 	/** Out of combat, % of max health lost per second (0 = never fades). */
@@ -88,13 +87,11 @@ public final class JesseModConfig {
 
 	// ---- Evade ----------------------------------------------------------------
 	public float evadeCost = PowerConfig.EVADE_COST;
-	public double evadeDistance = PowerConfig.EVADE_DISTANCE;
 	public float evadeCooldownSeconds = PowerConfig.EVADE_COOLDOWN / 20f;
 	public float parryWindowSeconds = PowerConfig.PARRY_WINDOW_TICKS / 20f;
 
 	// ---- Shield ---------------------------------------------------------------
 	public float shieldCost = PowerConfig.SHIELD_COST;
-	public float shieldDurability = PowerConfig.SHIELD_DURABILITY;
 
 	// ---- Levitate -------------------------------------------------------------
 	public double levitateMaxRise = PowerConfig.LEVITATE_MAX_RISE;
@@ -205,19 +202,16 @@ public final class JesseModConfig {
 		PowerConfig.LAUNCH_GRAB_RANGE = Mth.clamp(launchGrabRange, 2.0, 64.0);
 
 		PowerConfig.SEIZE_COST = clampCost(seizeCost);
-		PowerConfig.SEIZE_HEALTH_FRACTION = Mth.clamp(seizeHealthPercent, 0f, 100f) / 100f;
 		PowerConfig.SEIZE_MAX_ALLIES = Mth.clamp(seizeMaxAllies, 0, 64);
 		PowerConfig.SEIZE_RANGE = Mth.clamp(seizeRange, 2.0, 64.0);
 		PowerConfig.SEIZE_DECAY_PER_SECOND = Mth.clamp(seizeDecayPercentPerSecond, 0f, 100f) / 100f;
 		PowerConfig.SEIZE_COMBAT_TIMEOUT_TICKS = ticks(seizeCombatTimeoutSeconds);
 
 		PowerConfig.EVADE_COST = clampCost(evadeCost);
-		PowerConfig.EVADE_DISTANCE = Mth.clamp(evadeDistance, 1.0, 32.0);
 		PowerConfig.EVADE_COOLDOWN = ticks(evadeCooldownSeconds);
 		PowerConfig.PARRY_WINDOW_TICKS = Math.max(1, ticks(parryWindowSeconds));
 
 		PowerConfig.SHIELD_COST = clampCost(shieldCost);
-		PowerConfig.SHIELD_DURABILITY = Mth.clamp(shieldDurability, 1f, 1000f);
 
 		PowerConfig.LEVITATE_MAX_RISE = Mth.clamp(levitateMaxRise, 1.0, 64.0);
 		PowerConfig.LEVITATE_HOVER_TICKS = Math.max(1, ticks(levitateHoverSeconds));

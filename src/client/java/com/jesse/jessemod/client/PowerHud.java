@@ -8,6 +8,7 @@ import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.WeaponForm;
+import com.jesse.jessemod.skill.SkillTree;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -51,11 +52,15 @@ public final class PowerHud {
 	private static final float MAX_QUAD_DEG = 4f;
 	/** Gap between ring segments, in GUI pixels. */
 	private static final float SEGMENT_GAP_PX = 1.5f;
+	/** Above this many shots per magazine the ring is one continuous gauge (segments would be sub-pixel). */
+	private static final int MAX_RING_SEGMENTS = 48;
 	/** Quads are drawn in quarter-pixel units so the curve stays smooth at any GUI scale. */
 	private static final float SUBPIXEL = 4f;
 
 	// ---- Energy bar ----------------------------------------------------------
 	private static final int ENERGY_HEIGHT = 5;
+	/** Energy between two notches of the energy bar. */
+	private static final float ENERGY_NOTCH = 10f;
 	/** Vanilla boss bars: first bar at y=12, then every 19 px, stopping at 1/3 of the screen. */
 	private static final int BOSS_FIRST_Y = 12;
 	private static final int BOSS_SPACING = 19;
@@ -86,8 +91,8 @@ public final class PowerHud {
 		int belowCrosshair = Math.round(cy) + 15;
 		if (weapon != null) {
 			WeaponForm form = ServiceWeaponItem.getForm(weapon);
-			drawAmmoRing(g, cx, cy, form);
-			drawCharge(g, cx, cy, form, delta);
+			drawAmmoRing(g, player, cx, cy, form);
+			drawCharge(g, player, cx, cy, form, delta);
 			belowCrosshair = Math.round(cy + CHARGE_RADIUS + CHARGE_THICKNESS) + 4;
 			if (ClientPowerState.overheated) {
 				// Above the crosshair: the space under the ring is for prompts.
@@ -161,20 +166,33 @@ public final class PowerHud {
 
 	// ---- Ammo ring -----------------------------------------------------------
 
-	private static void drawAmmoRing(GuiGraphicsExtractor g, float cx, float cy, WeaponForm form) {
-		int segments = ServiceWeaponItem.shotsPerFullAmmo(form);
+	private static void drawAmmoRing(GuiGraphicsExtractor g, LocalPlayer player, float cx, float cy, WeaponForm form) {
+		int segments = ServiceWeaponItem.shotsPerFullAmmo(player, form);
 		float ammo = ClientPowerState.ammo;
+		float fullness = Mth.clamp(ammo / SkillTree.maxAmmo(player), 0f, 1f);
 		if (ClientPowerState.overheated) {
 			// Can't fire: show the forced refill as a smooth red sweep.
-			float refill = ammo / PowerConfig.MAX_AMMO * segments;
+			float refill = fullness * segments;
 			drawSegmentedArc(g, cx, cy, RING_RADIUS, RING_THICKNESS, segments, i -> Mth.clamp(refill - i, 0f, 1f),
 					i -> COLOR_OVERHEAT, dim(COLOR_OVERHEAT, 0.25f));
 			return;
 		}
+		if (segments > MAX_RING_SEGMENTS) {
+			// Too many shots to tell apart (Spin's ultimate): one continuous gauge instead.
+			drawSegmentedArc(g, cx, cy, RING_RADIUS, RING_THICKNESS, 1, i -> fullness,
+					i -> form.color, dim(form.color, 0.25f));
+			return;
+		}
 		// Lit segments = exactly the shots the server will allow; the next segment shows,
 		// dimmed, how close regeneration is to giving another shot.
-		int shots = ServiceWeaponItem.shotsAvailable(form, ammo, false);
-		float next = shots == 0 ? 0f : Mth.clamp((ammo - (shots - 1) * form.ammoCost) / form.ammoCost, 0f, 1f);
+		int shots = ServiceWeaponItem.shotsAvailable(player, form, ammo, false);
+		float cost = SkillTree.ammoCost(player, form);
+		boolean overheats = SkillTree.overheats(player);
+		// Overheating: the last shot fires with any ammo left, so segment k fills over the k-th cost.
+		// Without it a shot needs its full cost, so the next segment fills toward the next full cost.
+		float next = overheats
+				? (shots == 0 ? 0f : Mth.clamp((ammo - (shots - 1) * cost) / cost, 0f, 1f))
+				: Mth.clamp((ammo - shots * cost) / cost, 0f, 1f);
 		int partial = dim(form.color, 0.55f);
 		drawSegmentedArc(g, cx, cy, RING_RADIUS, RING_THICKNESS, segments,
 				i -> i < shots ? 1f : (i == shots ? next : 0f),
@@ -185,17 +203,17 @@ public final class PowerHud {
 	 * Charge arc outside the ammo ring while charging Pierce (one stage) or Charge (one
 	 * per round). A stage only turns white if the server would really fire it now.
 	 */
-	private static void drawCharge(GuiGraphicsExtractor g, float cx, float cy, WeaponForm form, DeltaTracker delta) {
-		int stages = ServiceWeaponItem.chargeStages(form);
+	private static void drawCharge(GuiGraphicsExtractor g, LocalPlayer player, float cx, float cy, WeaponForm form, DeltaTracker delta) {
+		int stages = ServiceWeaponItem.chargeStages(player, form);
 		if (stages == 0 || !ClientWeaponController.isTriggerHeld() || ClientWeaponController.pressForm() != form) return;
 		// Partial tick for smoothness, but never reaching a threshold before the real tick does.
 		float held = ClientWeaponController.triggerTicks() + Mth.clamp(delta.getGameTimeDeltaPartialTick(true), 0f, 0.999f);
-		int shots = ServiceWeaponItem.shotsAvailable(form, ClientPowerState.ammo, ClientPowerState.overheated);
+		int shots = ServiceWeaponItem.shotsAvailable(player, form, ClientPowerState.ammo, ClientPowerState.overheated);
 		int honoured = form == WeaponForm.CHARGE ? Math.min(stages, shots) : Math.min(1, shots);
 		drawSegmentedArc(g, cx, cy, CHARGE_RADIUS, CHARGE_THICKNESS, stages,
-				i -> ServiceWeaponItem.chargeStageFill(form, i, held),
+				i -> ServiceWeaponItem.chargeStageFill(player, form, i, held),
 				i -> i >= honoured ? dim(COLOR_OVERHEAT, 0.6f)
-						: ServiceWeaponItem.chargeStageFill(form, i, held) >= 1f ? COLOR_CHARGED : form.color,
+						: ServiceWeaponItem.chargeStageFill(player, form, i, held) >= 1f ? COLOR_CHARGED : form.color,
 				dim(form.color, 0.25f));
 	}
 
@@ -279,14 +297,16 @@ public final class PowerHud {
 		int x0 = w / 4;
 		int x1 = w - w / 4; // 25% of the screen on each side of centre
 		int y = topBelowBossBars(mc, h);
-		float energy = Mth.clamp(ClientPowerState.energy / PowerConfig.MAX_ENERGY, 0f, 1f);
-		int color = ClientPowerState.energy >= PowerConfig.EVADE_COST ? COLOR_ENERGY : COLOR_ENERGY_LOW;
+		float max = SkillTree.maxEnergy(mc.player);
+		float energy = Mth.clamp(ClientPowerState.energy / max, 0f, 1f);
+		int color = ClientPowerState.energy >= SkillTree.evadeCost(mc.player) ? COLOR_ENERGY : COLOR_ENERGY_LOW;
 
 		g.fill(x0 - 1, y - 1, x1 + 1, y + ENERGY_HEIGHT + 1, COLOR_BACK);
 		g.fill(x0, y, x0 + Math.round((x1 - x0) * energy), y + ENERGY_HEIGHT, color);
-		// Notches every 10%, like vanilla's notched boss bars, to make costs readable.
-		for (int k = 1; k < 10; k++) {
-			int nx = x0 + (x1 - x0) * k / 10;
+		// A notch every 10 energy (like vanilla's notched boss bars) to make costs readable;
+		// a bigger pool from the skill tree just gets more of them.
+		for (int k = 1; k * ENERGY_NOTCH < max - 0.01f; k++) {
+			int nx = x0 + Math.round((x1 - x0) * (k * ENERGY_NOTCH / max));
 			g.fill(nx, y, nx + 1, y + ENERGY_HEIGHT, COLOR_NOTCH);
 		}
 		return y + ENERGY_HEIGHT + 1;
@@ -368,13 +388,13 @@ public final class PowerHud {
 			lines.add(new Prompt(text, 0xFFFFB070));
 			Component cancel = Component.translatable("hud.jessemod.launch_cancel", ModKeyMappings.CANCEL_LAUNCH.getTranslatedKeyMessage());
 			Component hint = held < Unlocks.maxHeld(Minecraft.getInstance().player) && (ClientAbilityController.highlightedBlock() != null
-					|| ClientAbilityController.highlightedMob() != null || ClientAbilityController.highlightedArrow() != null)
+					|| ClientAbilityController.highlightedMob() != null || ClientAbilityController.highlightedProjectile() != null)
 					? Component.translatable("hud.jessemod.launch_add").append("   ").append(cancel)
 					: cancel;
 			lines.add(new Prompt(hint, 0xFFB0B0B0));
-		} else if (ClientAbilityController.highlightedArrow() != null) {
+		} else if (ClientAbilityController.highlightedProjectile() != null) {
 			lines.add(new Prompt(Component.translatable("hud.jessemod.launch_pick_body",
-					ModKeyMappings.LAUNCH.getTranslatedKeyMessage(), ClientAbilityController.highlightedArrow().getDisplayName()),
+					ModKeyMappings.LAUNCH.getTranslatedKeyMessage(), ClientAbilityController.highlightedProjectile().getDisplayName()),
 					0xFFFFB070));
 		} else if (ClientAbilityController.highlightedMob() != null) {
 			lines.add(new Prompt(Component.translatable("hud.jessemod.launch_pick_body",

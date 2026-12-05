@@ -1,16 +1,14 @@
 package com.jesse.jessemod.registry;
 
 import com.jesse.jessemod.JesseMod;
+import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.power.PowerState;
-import com.jesse.jessemod.power.Unlock;
-import com.jesse.jessemod.power.Unlocks;
+import com.jesse.jessemod.skill.SkillData;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentSyncPredicate;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.minecraft.core.UUIDUtil;
-import net.minecraft.network.codec.ByteBufCodecs;
 
-import java.util.Set;
 import java.util.UUID;
 
 public final class ModAttachments {
@@ -29,22 +27,23 @@ public final class ModAttachments {
 			.buildAndRegister(JesseMod.id("seized_by"));
 
 	/**
-	 * On a player: the Shield's durability left (absent = no shield). Not saved, and synced to
-	 * every client so they can draw the bubble; the owner's HUD shows it on the XP bar.
+	 * On a player: the Shield's durability left and what it started at (absent = no shield). Not
+	 * saved, and synced to every client so they can draw the bubble; the owner's HUD shows it on the XP bar.
 	 */
-	public static final AttachmentType<Float> SHIELD = AttachmentRegistry.<Float>builder()
-			.syncWith(ByteBufCodecs.FLOAT, AttachmentSyncPredicate.all())
+	public static final AttachmentType<ShieldAbility.Charge> SHIELD = AttachmentRegistry.<ShieldAbility.Charge>builder()
+			.syncWith(ShieldAbility.Charge.STREAM_CODEC, AttachmentSyncPredicate.all())
 			.buildAndRegister(JesseMod.id("shield"));
 
 	/**
-	 * On a player: which abilities and weapon forms they have unlocked (absent = starting kit only).
-	 * Saved, kept on death, and synced to that player only (see {@link Unlocks}).
+	 * On a player: their skill tree, node levels and unspent ability points (absent = nothing yet:
+	 * the starting kit only). Saved, kept on death, and synced to that player only (see
+	 * {@link com.jesse.jessemod.skill.SkillTree}).
 	 */
-	public static final AttachmentType<Set<Unlock>> UNLOCKS = AttachmentRegistry.<Set<Unlock>>builder()
-			.persistent(Unlocks.CODEC)
+	public static final AttachmentType<SkillData> SKILLS = AttachmentRegistry.<SkillData>builder()
+			.persistent(SkillData.CODEC)
 			.copyOnDeath()
-			.syncWith(Unlocks.STREAM_CODEC, AttachmentSyncPredicate.targetOnly())
-			.buildAndRegister(JesseMod.id("unlocks"));
+			.syncWith(SkillData.STREAM_CODEC, AttachmentSyncPredicate.targetOnly())
+			.buildAndRegister(JesseMod.id("skills"));
 
 	public static void init() {}
 }

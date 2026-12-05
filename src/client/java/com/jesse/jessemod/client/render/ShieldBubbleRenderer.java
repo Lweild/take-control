@@ -70,7 +70,7 @@ public final class ShieldBubbleRenderer {
 			float left = ShieldAbility.durability(player);
 			if (left <= 0f || player.isSpectator() || !player.isAlive()) continue;
 			if (player == camera.entity() && !camera.isDetached()) continue; // first person: the HUD shows it
-			float frac = PowerConfig.SHIELD_DURABILITY > 0f ? Mth.clamp(left / PowerConfig.SHIELD_DURABILITY, 0f, 1f) : 0f;
+			float frac = ShieldAbility.fraction(player);
 			// A weaker shield looks thinner, and flickers once it's nearly gone.
 			float strength = 0.55f + 0.45f * frac;
 			if (frac < 0.25f) strength *= 0.75f + 0.25f * Mth.sin(time * 0.8f + player.getId());

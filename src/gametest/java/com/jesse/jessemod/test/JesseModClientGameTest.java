@@ -6,11 +6,13 @@ import com.jesse.jessemod.client.ClientAbilityController;
 import com.jesse.jessemod.client.ClientFormWheel;
 import com.jesse.jessemod.client.ClientLevitation;
 import com.jesse.jessemod.client.ModKeyMappings;
+import com.jesse.jessemod.client.SkillTreeScreen;
 import com.jesse.jessemod.client.config.JesseModConfigScreen;
 import com.jesse.jessemod.config.JesseModConfig;
 import com.jesse.jessemod.entity.LaunchDamage;
 import com.jesse.jessemod.entity.LaunchedBlockEntity;
 import com.jesse.jessemod.item.ServiceWeaponItem;
+import com.jesse.jessemod.network.ModPayloads;
 import com.jesse.jessemod.power.Hitscan;
 import com.jesse.jessemod.power.LevitationPhase;
 import com.jesse.jessemod.power.PowerConfig;
@@ -22,6 +24,11 @@ import com.jesse.jessemod.power.WeaponForm;
 import com.jesse.jessemod.registry.ModAttachments;
 import com.jesse.jessemod.registry.ModComponents;
 import com.jesse.jessemod.registry.ModItems;
+import com.jesse.jessemod.skill.SkillData;
+import com.jesse.jessemod.skill.SkillManager;
+import com.jesse.jessemod.skill.SkillNode;
+import com.jesse.jessemod.skill.SkillTree;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
@@ -35,6 +42,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
@@ -71,7 +79,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 			setUpArena();
 			ctx.waitTicks(5);
 
-			testLocks(ctx); // ends with everything unlocked for the tests below
+			testLocks(ctx); // also tests the skill tree; ends with every ability unlocked for the tests below
 			testFiringAndAiming(ctx);
 			testFormWheel(ctx);
 			testFormDamage(ctx);
@@ -174,7 +182,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 	// ---- Ability locks ---------------------------------------------------------
 
-	/** A new survival player has only Grip + basic Launch; the op command unlocks the rest. */
+	/** A new survival player has an empty skill tree: only Grip + basic Launch. Skills open up the rest. */
 	private void testLocks(ClientGameTestContext ctx) {
 		ctx.getInput().lookAt(180f, 0f);
 		ctx.waitTicks(2);
@@ -197,49 +205,64 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(3);
 		check(!server.computeOnServer(s -> ShieldAbility.isShielded(player(s))), "a locked Shield must not go up");
 
-		// Unlock one thing: it syncs to the client and only that ability opens up.
-		server.runCommand("jessemod skills unlock @a evade");
+		// Evade level 1: it syncs to the client, only Evade opens up, and the dash is 4 blocks.
+		server.runCommand("jessemod skills set @a evade 1");
 		ctx.waitTicks(3);
 		check(ctx.computeOnClient(mc -> Unlocks.has(mc.player, Unlock.EVADE) && !Unlocks.has(mc.player, Unlock.SHIELD)),
 				"the client should see Evade (and only Evade) unlocked");
 		ctx.getInput().pressKey(ModKeyMappings.EVADE);
 		ctx.waitTicks(10);
 		Vec3 dashed = server.computeOnServer(s -> player(s).position());
-		check(Math.hypot(dashed.x - after.x, dashed.z - after.z) > 8.5, "an unlocked Evade should dash");
+		double dash = Math.hypot(dashed.x - after.x, dashed.z - after.z);
+		check(dash > 3.0 && dash < 5.5, "Evade level 1 should dash ~4 blocks, moved " + dash);
 
-		// Locking it again takes it away.
-		server.runCommand("jessemod skills lock @a evade");
+		// Back to level 0 takes it away.
+		server.runCommand("jessemod skills set @a evade 0");
 		ctx.waitTicks(20); // evade cooldown
 		refill();
 		ctx.getInput().pressKey(ModKeyMappings.EVADE);
 		ctx.waitTicks(10);
 		Vec3 relocked = server.computeOnServer(s -> player(s).position());
-		check(Math.hypot(relocked.x - dashed.x, relocked.z - dashed.z) < 0.5, "Evade should be locked again after /jessemod skills lock");
+		check(Math.hypot(relocked.x - dashed.x, relocked.z - dashed.z) < 0.5, "Evade should be locked again at level 0");
 
-		// Tapping Switch Form skips locked forms: with only Spin unlocked, Grip -> Spin.
-		server.runCommand("jessemod skills unlock @a form_spin");
+		// Arsenal: level 1 = Shatter, level 2 adds Spin. Switch Form skips the locked ones.
+		server.runCommand("jessemod skills set @a weapon_forms 1");
 		ctx.waitTicks(3);
 		ctx.getInput().pressKey(ModKeyMappings.SWITCH_FORM);
 		ctx.waitTicks(3);
 		form = server.computeOnServer(s -> ServiceWeaponItem.getForm(player(s).getMainHandItem()));
-		check(form == WeaponForm.SPIN, "Switch Form should skip locked forms (Grip -> Spin), got " + form);
-		// Locking the form the weapon is in puts it back to Grip.
-		server.runCommand("jessemod skills lock @a form_spin");
+		check(form == WeaponForm.SHATTER, "Arsenal 1 should unlock Shatter (Grip -> Shatter), got " + form);
+		ctx.getInput().pressKey(ModKeyMappings.SWITCH_FORM);
 		ctx.waitTicks(3);
 		form = server.computeOnServer(s -> ServiceWeaponItem.getForm(player(s).getMainHandItem()));
-		check(form == WeaponForm.GRIP, "locking Spin while in Spin should switch the weapon back to Grip, got " + form);
+		check(form == WeaponForm.GRIP, "Switch Form should skip locked forms (Shatter -> Grip), got " + form);
+		server.runCommand("jessemod skills set @a weapon_forms 2");
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.SWITCH_FORM);
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.SWITCH_FORM);
+		ctx.waitTicks(3);
+		form = server.computeOnServer(s -> ServiceWeaponItem.getForm(player(s).getMainHandItem()));
+		check(form == WeaponForm.SPIN, "Arsenal 2 should unlock Spin (Grip -> Shatter -> Spin), got " + form);
+		// Losing the form the weapon is in puts it back to Grip.
+		server.runCommand("jessemod skills set @a weapon_forms 1");
+		ctx.waitTicks(3);
+		form = server.computeOnServer(s -> ServiceWeaponItem.getForm(player(s).getMainHandItem()));
+		check(form == WeaponForm.GRIP, "losing Spin while in Spin should switch the weapon back to Grip, got " + form);
+		server.runCommand("jessemod skills set @a weapon_forms 0");
 
-		// Locking the Shield while it's up drops it and refunds its full cost.
+		// Shield level 1: 25 durability. Losing it while it's up drops it and refunds its full cost.
 		refill();
-		server.runCommand("jessemod skills unlock @a shield");
+		server.runCommand("jessemod skills set @a shield 1");
 		ctx.waitTicks(3);
 		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
 		ctx.waitTicks(3);
 		check(server.computeOnServer(s -> ShieldAbility.isShielded(player(s))), "an unlocked Shield should go up");
+		check(near(shieldLeft(), SkillTree.SHIELD_DURABILITY[0]), "Shield level 1 should have 25 durability, has " + shieldLeft());
 		check(energy() < PowerConfig.MAX_ENERGY - PowerConfig.SHIELD_COST + 0.5f, "raising the Shield should cost energy, energy " + energy());
-		server.runCommand("jessemod skills lock @a shield");
+		server.runCommand("jessemod skills set @a shield 0");
 		ctx.waitTicks(3); // well inside the energy regen delay, so a full bar can only come from the refund
-		check(!server.computeOnServer(s -> ShieldAbility.isShielded(player(s))), "locking the Shield while it's up should drop it");
+		check(!server.computeOnServer(s -> ShieldAbility.isShielded(player(s))), "losing the Shield while it's up should drop it");
 		check(energy() >= PowerConfig.MAX_ENERGY - 0.01f, "a Shield dropped by a lock should refund its full cost, energy " + energy());
 
 		// A locked Levitate doesn't start on the client (it runs the physics).
@@ -248,11 +271,116 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		check(clientPhase(ctx) == LevitationPhase.NONE, "a locked Levitate must not start, phase " + clientPhase(ctx));
 		ctx.waitTicks(20); // land
 
-		server.runCommand("jessemod skills unlock @a all");
+		testSkillTree(ctx);
+
+		// The rest of the tests run with every ability unlocked at the levels that match the old
+		// defaults (Evade 10 blocks, Seize at 30%), without the pure stat skills.
+		server.runCommand("jessemod skills reset @a");
+		server.runCommand("jessemod skills points @a set 0");
+		for (String skill : List.of("weapon_forms 3", "evade 3", "shield 3", "defensive_mastery 1", "seize 3",
+				"launch_projectiles 1", "launch_power 1", "launch_mastery 1")) {
+			server.runCommand("jessemod skills set @a " + skill);
+		}
 		ctx.waitTicks(3);
-		check(server.computeOnServer(s -> Unlocks.get(player(s)).size()) == Unlock.values().length, "'unlock all' should unlock everything");
+		check(server.computeOnServer(s -> Unlocks.get(player(s)).size()) == Unlock.values().length, "the test kit should unlock everything");
 		check(ctx.computeOnClient(mc -> Unlocks.maxHeld(mc.player)) == PowerConfig.LAUNCH_MAX_HELD, "the client should see the full hold limit");
+		check(server.computeOnServer(s -> SkillTree.maxEnergy(player(s))) == PowerConfig.MAX_ENERGY
+						&& server.computeOnServer(s -> SkillTree.maxAmmo(player(s))) == PowerConfig.MAX_AMMO,
+				"the test kit should leave max energy and ammo at their base values");
 		clearArena();
+		refill();
+	}
+
+	// ---- Skill tree -------------------------------------------------------------
+
+	private SkillData skills() {
+		return server.computeOnServer(s -> SkillTree.data(player(s)));
+	}
+
+	private void spend(ClientGameTestContext ctx, SkillNode node) {
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(node.ordinal())));
+		ctx.waitTicks(3);
+	}
+
+	/** Points, spending rules (prerequisites, cap, reset), the screen, and the stat skills. */
+	private void testSkillTree(ClientGameTestContext ctx) {
+		server.runCommand("jessemod skills points @a set 5");
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> SkillTree.data(mc.player).points()) == 5, "the client should see 5 ability points");
+
+		// The Skill Tree key opens the screen; pressing it again closes it.
+		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
+		ctx.waitTicks(5);
+		check(ctx.computeOnClient(mc -> mc.gui.screen() instanceof SkillTreeScreen), "the Skill Tree key should open the skill tree");
+		ctx.takeScreenshot("jessemod_skill_tree");
+
+		// Node 4 needs node 1 maxed: refused, nothing spent.
+		spend(ctx, SkillNode.CORE_HEALTH);
+		check(skills().level(SkillNode.CORE_HEALTH) == 0 && skills().points() == 5, "Vitality should need Swiftness maxed first");
+		// Three points max out Swiftness: +60% speed, and the FOV doesn't stretch from it.
+		for (int i = 0; i < 3; i++) spend(ctx, SkillNode.CORE_SPEED);
+		check(skills().level(SkillNode.CORE_SPEED) == 3 && skills().points() == 2, "three points should max Swiftness, " + skills());
+		check(skills().isMaxed(SkillNode.CORE_SPEED), "Swiftness should be maxed");
+		double speedBonus = server.computeOnServer(s -> {
+			var modifier = player(s).getAttribute(Attributes.MOVEMENT_SPEED).getModifier(SkillManager.SPEED_MODIFIER);
+			return modifier == null ? 0.0 : modifier.amount();
+		});
+		check(Math.abs(speedBonus - 0.6) < 1.0E-4, "Swiftness 3 should add +60% movement speed, added " + speedBonus);
+		ctx.waitTicks(3);
+		float fov = ctx.computeOnClient(mc -> mc.player.getFieldOfViewModifier(true, 1f));
+		check(Math.abs(fov - 1f) < 0.01f, "standing still, the speed skill must not widen the FOV, modifier " + fov);
+		// Now Vitality is open: two levels = +6 hearts.
+		spend(ctx, SkillNode.CORE_HEALTH);
+		spend(ctx, SkillNode.CORE_HEALTH);
+		float maxHealth = server.computeOnServer(s -> player(s).getMaxHealth());
+		check(Math.abs(maxHealth - 32f) < 0.01f, "Vitality 2 should add 6 hearts (32 max health), max " + maxHealth);
+		// Out of points: refused.
+		spend(ctx, SkillNode.CORE_HEALTH);
+		check(skills().level(SkillNode.CORE_HEALTH) == 2 && skills().points() == 0, "with no points left nothing should be spent, " + skills());
+		ctx.takeScreenshot("jessemod_skill_tree_spent");
+		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> mc.gui.screen() == null), "the Skill Tree key should close the skill tree");
+
+		// Spent + unspent never goes over the tree's total.
+		server.runCommand("jessemod skills points @a add 100");
+		ctx.waitTicks(3);
+		check(skills().points() == SkillNode.TOTAL_LEVELS - 5, "points should be capped at 52 minus spent, " + skills());
+
+		// Reset: every spent point back, the bonuses gone.
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.ResetSkills()));
+		ctx.waitTicks(3);
+		check(skills().spent() == 0 && skills().points() == SkillNode.TOTAL_LEVELS, "reset should give every point back, " + skills());
+		check(server.computeOnServer(s -> player(s).getMaxHealth()) == 20f, "reset should remove the extra hearts");
+		check(server.computeOnServer(s -> player(s).getAttribute(Attributes.MOVEMENT_SPEED).getModifier(SkillManager.SPEED_MODIFIER)) == null,
+				"reset should remove the speed bonus");
+
+		// Reservoir 3: max energy 175. Losing it clamps energy back to the base 100.
+		server.runCommand("jessemod skills set @a core_energy 3");
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> SkillTree.maxEnergy(player(s))) == 175f, "Reservoir 3 should give 175 max energy");
+		server.runOnServer(s -> PowerManager.get(player(s)).energy = 175f);
+		server.runCommand("jessemod skills set @a core_energy 0");
+		check(energy() <= PowerConfig.MAX_ENERGY + 0.01f, "losing Reservoir should clamp energy to 100, energy " + energy());
+
+		// Cooling 3: no overheating, so every shot needs its full cost (Grip: 12 shots instead of 13).
+		check(server.computeOnServer(s -> ServiceWeaponItem.shotsPerFullAmmo(player(s), WeaponForm.GRIP)) == 13,
+				"Grip should hold 13 shots while it can overheat");
+		server.runCommand("jessemod skills set @a weapon_cooling 3");
+		check(!server.computeOnServer(s -> SkillTree.overheats(player(s))), "Cooling 3 should remove overheating");
+		check(server.computeOnServer(s -> ServiceWeaponItem.shotsPerFullAmmo(player(s), WeaponForm.GRIP)) == 12,
+				"without overheating Grip should hold 12 full shots");
+
+		// Creative counts as a maxed tree.
+		server.runCommand("gamemode creative @a");
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> SkillTree.maxEnergy(player(s))) == 200f
+						&& server.computeOnServer(s -> Unlocks.has(player(s), Unlock.LEVITATE)),
+				"in creative every skill should be maxed");
+		server.runCommand("gamemode survival @a");
+		ctx.waitTicks(3);
+		server.runCommand("effect give @a minecraft:resistance infinite 255 true");
+		server.runCommand("effect give @a minecraft:saturation infinite 255 true");
 		refill();
 	}
 
@@ -442,8 +570,8 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		});
 		check(farHealth < 20f, "a 3-round volley's 11-block blast should reach a zombie 9 blocks away, its health " + farHealth);
 		// Balance: Pierce holds 2 shots, Charge 3 rounds, and one full Charge volley uses the whole magazine.
-		check(ServiceWeaponItem.shotsPerFullAmmo(WeaponForm.PIERCE) == 2, "Pierce should hold 2 shots");
-		check(ServiceWeaponItem.shotsPerFullAmmo(WeaponForm.CHARGE) == 3, "Charge should hold 3 rounds");
+		check(server.computeOnServer(s -> ServiceWeaponItem.shotsPerFullAmmo(player(s), WeaponForm.PIERCE)) == 2, "Pierce should hold 2 shots");
+		check(server.computeOnServer(s -> ServiceWeaponItem.shotsPerFullAmmo(player(s), WeaponForm.CHARGE)) == 3, "Charge should hold 3 rounds");
 		// Overheated = the magazine hit exactly zero (it's already refilling by now).
 		check(server.computeOnServer(s -> PowerManager.get(player(s)).overheated),
 				"a fully charged 3-round shot should empty the magazine (overheat), ammo " + ammo());
@@ -527,14 +655,14 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		int arrowId = spawnArrow(floorPos(0, 3));
 		ctx.getInput().lookAt(block);
 		ctx.waitTicks(15); // let the arrow land
-		check(ctx.computeOnClient(mc -> ClientAbilityController.highlightedArrow() != null
-						&& ClientAbilityController.highlightedArrow().getId() == arrowId),
+		check(ctx.computeOnClient(mc -> ClientAbilityController.highlightedProjectile() != null
+						&& ClientAbilityController.highlightedProjectile().getId() == arrowId),
 				"an arrow nearby should be highlighted instead of the block you look at");
 		check(ctx.computeOnClient(mc -> ClientAbilityController.highlightedBlock() == null),
 				"the block should not be outlined while an arrow takes priority");
 		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
 		ctx.waitTicks(4);
-		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isArrow()), "Launch should pick up the arrow");
+		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isProjectile()), "Launch should pick up the arrow");
 		check(server.computeOnServer(s -> player(s).level().getEntity(arrowId) == null), "the real arrow should be gone once picked up");
 		check(server.computeOnServer(s -> player(s).level().getBlockState(block).is(Blocks.COBBLESTONE)), "the block should be left alone");
 		ctx.takeScreenshot("jessemod_launch_arrow_held");
@@ -557,7 +685,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(15);
 		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
 		ctx.waitTicks(6);
-		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isArrow()),
+		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isProjectile()),
 				"Launch should grab the arrow even while looking at a mob");
 		int frontId = server.computeOnServer(s -> zombiesNear(s, target, 1.0).getFirst().getId());
 		check(ctx.computeOnClient(mc -> ClientAbilityController.glowTarget() != null && ClientAbilityController.glowTarget().getId() == frontId),
@@ -887,20 +1015,18 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 		// Config: changing a value and applying it takes effect; defaults stay untouched.
 		ctx.runOnClient(mc -> {
-			JesseModConfig shorter = JesseModConfig.local.copy();
-			shorter.evadeDistance = 5.0;
-			shorter.apply();
+			JesseModConfig cheaper = JesseModConfig.local.copy();
+			cheaper.evadeCost = 10f;
+			cheaper.apply();
 		});
 		ctx.waitTicks(20); // evade cooldown
-		refill();
-		Vec3 b2 = server.computeOnServer(s -> player(s).position());
+		setEnergy(PowerConfig.MAX_ENERGY);
 		ctx.getInput().pressKey(ModKeyMappings.EVADE);
 		ctx.waitTicks(10);
-		Vec3 a2 = server.computeOnServer(s -> player(s).position());
-		double moved2 = Math.hypot(a2.x - b2.x, a2.z - b2.z);
+		float afterCheapDash = energy();
 		ctx.runOnClient(mc -> JesseModConfig.local.apply());
-		check(moved2 > 4.0 && moved2 < 6.5, "with evadeDistance = 5 in the config, the dash should be ~5 blocks, moved " + moved2);
-		check(JesseModConfig.defaults().evadeDistance == 10.0, "config defaults must not change when values are applied");
+		check(near(afterCheapDash, PowerConfig.MAX_ENERGY - 10f), "with evadeCost = 10 in the config, a dash should cost 10, energy " + afterCheapDash);
+		check(JesseModConfig.defaults().evadeCost == 20f, "config defaults must not change when values are applied");
 
 		// Parry = Sneak + Evade: no dash; half an Evade's energy up front, the other half only when it blocks.
 		ctx.waitTicks(20); // evade cooldown
@@ -1039,6 +1165,11 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		return server.computeOnServer(s -> ShieldAbility.durability(player(s)));
 	}
 
+	/** Durability a fresh shield gets from the player's Shield skill. */
+	private float shieldMax() {
+		return server.computeOnServer(s -> SkillTree.shieldDurability(player(s)));
+	}
+
 	private float clientShieldLeft(ClientGameTestContext ctx) {
 		return ctx.computeOnClient(mc -> ShieldAbility.durability(mc.player));
 	}
@@ -1080,9 +1211,11 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
 		ctx.waitTicks(3);
-		check(near(shieldLeft(), PowerConfig.SHIELD_DURABILITY), "the Shield key should raise a full shield, durability " + shieldLeft());
+		float max = shieldMax();
+		check(near(max, SkillTree.SHIELD_DURABILITY[2]), "Shield level 3 should have 45 durability, has " + max);
+		check(near(shieldLeft(), max), "the Shield key should raise a full shield, durability " + shieldLeft());
 		check(near(energy(), PowerConfig.MAX_ENERGY - PowerConfig.SHIELD_COST), "raising the shield should cost " + PowerConfig.SHIELD_COST + " energy, energy " + energy());
-		check(near(clientShieldLeft(ctx), PowerConfig.SHIELD_DURABILITY), "the client should see the shield, saw " + clientShieldLeft(ctx));
+		check(near(clientShieldLeft(ctx), max), "the client should see the shield, saw " + clientShieldLeft(ctx));
 
 		// Hits land on the shield, not the player, and vanilla's hurt cooldown still applies.
 		float[] hits = server.computeOnServer(s -> {
@@ -1098,12 +1231,12 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 			return new float[] {hurt ? 1f : 0f, hp - p.getHealth(), first, weak, strong};
 		});
 		check(hits[0] == 0f && hits[1] == 0f, "a hit on the shield should not hurt the player (lost " + hits[1] + " health)");
-		check(near(hits[2], 35f), "a 5-damage hit should leave 35 durability, left " + hits[2]);
-		check(near(hits[3], 35f), "a weaker hit inside the hurt cooldown should be ignored, left " + hits[3]);
-		check(near(hits[4], 32f), "a stronger hit inside the cooldown should only take the difference, left " + hits[4]);
+		check(near(hits[2], max - 5f), "a 5-damage hit should leave " + (max - 5f) + " durability, left " + hits[2]);
+		check(near(hits[3], max - 5f), "a weaker hit inside the hurt cooldown should be ignored, left " + hits[3]);
+		check(near(hits[4], max - 8f), "a stronger hit inside the cooldown should only take the difference, left " + hits[4]);
 		ctx.waitTicks(3);
-		check(near(clientShieldLeft(ctx), 32f), "the client should see the durability drop, saw " + clientShieldLeft(ctx));
-		ctx.takeScreenshot("jessemod_shield_hud"); // durability on the XP bar, 32 in place of the level
+		check(near(clientShieldLeft(ctx), max - 8f), "the client should see the durability drop, saw " + clientShieldLeft(ctx));
+		ctx.takeScreenshot("jessemod_shield_hud"); // durability on the XP bar, in place of the level
 		ctx.runOnClient(mc -> mc.options.setCameraType(CameraType.THIRD_PERSON_FRONT));
 		ctx.waitTicks(3);
 		ctx.takeScreenshot("jessemod_shield_bubble");
@@ -1154,13 +1287,13 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.getInput().pressKey(options -> options.keyHotbarSlots[0]);
 		ctx.waitTicks(3);
 
-		// Lowering it refunds the share of the cost the durability left is worth: 30 * 32/40 = 24.
+		// Lowering it refunds the share of the cost the durability left is worth: 30 * 37/45.
 		setEnergy(50f);
 		float left = shieldLeft();
 		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
 		ctx.waitTicks(3);
 		check(shieldLeft() == 0f, "pressing Shield again should lower it");
-		float refunded = 50f + PowerConfig.SHIELD_COST * left / PowerConfig.SHIELD_DURABILITY;
+		float refunded = 50f + PowerConfig.SHIELD_COST * left / max;
 		check(near(energy(), refunded), "lowering the shield should refund to " + refunded + ", energy " + energy());
 		check(clientShieldLeft(ctx) == 0f, "the client should see the shield gone");
 		// Items work again.
@@ -1216,12 +1349,12 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		setEnergy(PowerConfig.MAX_ENERGY);
 		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
 		ctx.waitTicks(3);
-		check(near(shieldLeft(), PowerConfig.SHIELD_DURABILITY), "the shield should be back up");
+		check(near(shieldLeft(), max), "the shield should be back up");
 		float[] brk = server.computeOnServer(s -> {
 			ServerPlayer p = player(s);
 			ServerLevel level = p.level();
 			p.invulnerableTime = 0;
-			p.hurtServer(level, level.damageSources().generic(), PowerConfig.SHIELD_DURABILITY - 2f);
+			p.hurtServer(level, level.damageSources().generic(), max - 2f);
 			float two = ShieldAbility.durability(p);
 			p.invulnerableTime = 0;
 			float hp = p.getHealth();

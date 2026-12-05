@@ -1,0 +1,122 @@
+package com.jesse.jessemod.skill;
+
+import com.jesse.jessemod.JesseMod;
+import com.jesse.jessemod.ability.SeizeAbility;
+import com.jesse.jessemod.ability.ShieldAbility;
+import com.jesse.jessemod.power.PowerManager;
+import com.jesse.jessemod.power.PowerState;
+import com.jesse.jessemod.power.Unlock;
+import com.jesse.jessemod.power.Unlocks;
+import com.jesse.jessemod.registry.ModAttachments;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.Holder;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.monster.Enemy;
+
+import java.util.Set;
+
+/**
+ * Server side of the skill tree: spending and resetting points, operator changes, and the effects
+ * that live outside the power code (attribute bonuses, food on hostile kills). Every change goes
+ * through {@link #set}, which also stops any power the player just lost (with a refund).
+ * <p>
+ * How points are earned in play isn't designed yet: for now they come from {@code /jessemod skills points}.
+ */
+public final class SkillManager {
+	private SkillManager() {}
+
+	/** The speed bonus modifier (public: the client FOV mixin divides it back out). */
+	public static final Identifier SPEED_MODIFIER = JesseMod.id("skill_speed");
+	private static final Identifier HEALTH_MODIFIER = JesseMod.id("skill_health");
+
+	// ---- Changes ------------------------------------------------------------------
+
+	/** Replace the player's tree; the attachment syncs it to their client. */
+	public static void set(ServerPlayer player, SkillData next) {
+		Set<Unlock> had = Unlocks.get(player);
+		player.setAttached(ModAttachments.SKILLS, next.isEmpty() ? null : next);
+		for (Unlock unlock : had) {
+			if (!Unlocks.has(player, unlock)) Unlocks.onRevoked(player, unlock);
+		}
+		// Lower maximums take effect right away (a smaller ammo / energy pool, a weaker shield).
+		PowerState state = PowerManager.get(player);
+		state.ammo = Math.min(state.ammo, SkillTree.maxAmmo(player));
+		state.energy = Math.min(state.energy, SkillTree.maxEnergy(player));
+		if (!SkillTree.overheats(player)) state.overheated = false;
+		ShieldAbility.clampToMax(player);
+		updateAttributes(player);
+	}
+
+	/** The player spends one point on {@code node} (from the skill tree screen). */
+	public static void tryUpgrade(ServerPlayer player, SkillNode node) {
+		SkillData data = SkillTree.data(player);
+		if (!data.canUpgrade(node)) {
+			String reason = data.isMaxed(node) ? "message.jessemod.skill_maxed"
+					: !data.prerequisitesMet(node) ? "message.jessemod.skill_requires"
+					: "message.jessemod.skill_no_points";
+			player.sendOverlayMessage(Component.translatable(reason, node.displayName(),
+					node.parent() != null ? node.parent().displayName() : Component.empty()).withStyle(ChatFormatting.RED));
+			return;
+		}
+		set(player, data.upgrade(node));
+		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.6f, 1.4f);
+	}
+
+	/** Every level back as points (from the screen's Reset button or the command). */
+	public static void reset(ServerPlayer player) {
+		set(player, SkillTree.data(player).reset());
+	}
+
+	// ---- Effects ------------------------------------------------------------------
+
+	/**
+	 * Keep the speed and max-health bonuses in step with the tree. Runs every tick (it only touches
+	 * the attributes when a value changed), so it also covers respawns and game-mode switches.
+	 * The modifiers are saved with the player, so the extra health survives a relog.
+	 */
+	public static void updateAttributes(ServerPlayer player) {
+		// Multiplies the total, so the FOV mixin can divide it back out (no FOV stretch from the skill).
+		apply(player, Attributes.MOVEMENT_SPEED, SPEED_MODIFIER, SkillTree.speedBonus(player),
+				AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+		apply(player, Attributes.MAX_HEALTH, HEALTH_MODIFIER, SkillTree.bonusHealth(player),
+				AttributeModifier.Operation.ADD_VALUE);
+	}
+
+	private static void apply(ServerPlayer player, Holder<Attribute> attribute, Identifier id, double amount,
+							  AttributeModifier.Operation operation) {
+		AttributeInstance instance = player.getAttribute(attribute);
+		if (instance == null) return;
+		AttributeModifier current = instance.getModifier(id);
+		if (amount == 0.0) {
+			if (current != null) instance.removeModifier(id);
+			return;
+		}
+		if (current != null && current.amount() == amount && current.operation() == operation) return;
+		instance.removeModifier(id);
+		instance.addPermanentModifier(new AttributeModifier(id, amount, operation));
+	}
+
+	/** After respawning (not after returning from the End), start with the bonus health filled up. */
+	public static void onRespawn(ServerPlayer newPlayer, boolean alive) {
+		updateAttributes(newPlayer);
+		if (!alive) newPlayer.setHealth(newPlayer.getMaxHealth());
+	}
+
+	/** Core mastery: killing a hostile mob restores a shank of food (and some saturation). */
+	public static void onDeath(LivingEntity entity, DamageSource source) {
+		if (!(entity instanceof Enemy) || !(source.getEntity() instanceof ServerPlayer player)) return;
+		if (SeizeAbility.isAllyOf(entity, player) || !SkillTree.has(player, SkillNode.CORE_MASTERY)) return;
+		player.getFoodData().eat(SkillTree.MASTERY_KILL_FOOD, SkillTree.MASTERY_KILL_SATURATION);
+	}
+}

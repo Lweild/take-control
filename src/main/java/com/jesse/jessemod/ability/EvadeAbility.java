@@ -5,6 +5,7 @@ import com.jesse.jessemod.power.PowerManager;
 import com.jesse.jessemod.power.PowerState;
 import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
+import com.jesse.jessemod.skill.SkillTree;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -21,7 +22,7 @@ import net.minecraft.world.entity.projectile.ProjectileDeflection;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Evade: a fast 10-block dash in the direction of the movement keys (or forward).
+ * Evade: a fast dash (4 / 7 / 10 blocks by skill level) in the direction of the movement keys (or forward).
  * Works on the ground, mid-air, while levitating and while holding Launch objects.
  * Walls stop it early.
  * <p>
@@ -31,6 +32,8 @@ import net.minecraft.world.phys.Vec3;
  * Sneak + Evade is a <b>parry</b> instead: no dash, but for a short window any hit from a
  * mob or player is blocked (the attacker is knocked back) and projectiles are sent back the
  * way they came. It costs half an Evade up front and the other half only if it blocks something.
+ * <p>
+ * The Evade mastery skill makes both cheaper and gives back some ammo each time (see {@link SkillTree}).
  */
 public final class EvadeAbility {
 	private EvadeAbility() {}
@@ -53,9 +56,10 @@ public final class EvadeAbility {
 		}
 		dir = dir.normalize();
 
-		if (!PowerManager.trySpendEnergy(player, state, PowerConfig.EVADE_COST)) return;
+		if (!PowerManager.trySpendEnergy(player, state, SkillTree.evadeCost(player))) return;
+		giveAmmoBack(player, state);
 
-		state.dashRemaining = PowerConfig.EVADE_DISTANCE;
+		state.dashRemaining = SkillTree.evadeDistance(player);
 		state.dashStopPending = false;
 		state.dashX = dir.x;
 		state.dashZ = dir.z;
@@ -68,10 +72,17 @@ public final class EvadeAbility {
 		applyDash(player, state);
 	}
 
+	/** Evade mastery: each dash or parry refills part of the magazine (an overheat still has to finish). */
+	private static void giveAmmoBack(ServerPlayer player, PowerState state) {
+		float ammo = SkillTree.evadeAmmoBack(player);
+		if (ammo > 0f) PowerManager.refundAmmo(player, state, ammo);
+	}
+
 	// ---- Parry ------------------------------------------------------------------
 
 	private static void tryParry(ServerPlayer player, PowerState state) {
-		if (!PowerManager.trySpendEnergy(player, state, PowerConfig.EVADE_COST * 0.5f)) return;
+		if (!PowerManager.trySpendEnergy(player, state, SkillTree.evadeCost(player) * 0.5f)) return;
+		giveAmmoBack(player, state);
 		state.parryTicks = PowerConfig.PARRY_WINDOW_TICKS;
 		state.parryLanded = false;
 		state.evadeCooldown = PowerConfig.EVADE_COOLDOWN;
@@ -138,7 +149,7 @@ public final class EvadeAbility {
 		if (!state.parryLanded) {
 			state.parryLanded = true;
 			if (!player.isCreative()) {
-				state.energy = Math.max(0f, state.energy - PowerConfig.EVADE_COST * 0.5f);
+				state.energy = Math.max(0f, state.energy - SkillTree.evadeCost(player) * 0.5f);
 				state.energyRegenDelay = PowerConfig.ENERGY_REGEN_DELAY;
 			}
 		}

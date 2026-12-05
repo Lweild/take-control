@@ -1,9 +1,14 @@
 package com.jesse.jessemod.command;
 
-import com.jesse.jessemod.power.Unlock;
-import com.jesse.jessemod.power.Unlocks;
+import com.jesse.jessemod.skill.SkillBranch;
+import com.jesse.jessemod.skill.SkillData;
+import com.jesse.jessemod.skill.SkillManager;
+import com.jesse.jessemod.skill.SkillNode;
+import com.jesse.jessemod.skill.SkillTree;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
@@ -15,24 +20,26 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentUtils;
 import net.minecraft.server.level.ServerPlayer;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
-import java.util.stream.Stream;
+import java.util.function.UnaryOperator;
 
 /**
- * Operator command for the ability locks (until the skill tree hands out unlocks in play):
+ * Operator command for the skill tree (how points are earned in play isn't designed yet):
  * <pre>
  * /jessemod skills list &lt;player&gt;
- * /jessemod skills unlock &lt;players&gt; &lt;unlock|all&gt;
- * /jessemod skills lock &lt;players&gt; &lt;unlock|all&gt;
+ * /jessemod skills points &lt;players&gt; add|set &lt;amount&gt;
+ * /jessemod skills set &lt;players&gt; &lt;skill&gt; &lt;level&gt;   (no prerequisites, no points spent)
+ * /jessemod skills max &lt;players&gt;                      (every skill at max level)
+ * /jessemod skills reset &lt;players&gt;                    (every spent point back)
  * </pre>
- * Also how existing worlds give their players back everything they had before locks existed.
+ * Points are capped so spent + unspent never goes over the tree's {@link SkillNode#TOTAL_LEVELS}.
  */
 public final class SkillsCommand {
 	private SkillsCommand() {}
 
-	private static final String ALL = "all";
 	private static final DynamicCommandExceptionType UNKNOWN = new DynamicCommandExceptionType(
 			id -> Component.translatable("commands.jessemod.skills.unknown", id));
 
@@ -43,48 +50,79 @@ public final class SkillsCommand {
 						.then(Commands.literal("list")
 								.then(Commands.argument("player", EntityArgument.player())
 										.executes(SkillsCommand::list)))
-						.then(change("unlock", true))
-						.then(change("lock", false))));
+						.then(Commands.literal("points")
+								.then(Commands.argument("targets", EntityArgument.players())
+										.then(Commands.literal("add")
+												.then(Commands.argument("amount", IntegerArgumentType.integer())
+														.executes(ctx -> points(ctx, true))))
+										.then(Commands.literal("set")
+												.then(Commands.argument("amount", IntegerArgumentType.integer(0, SkillNode.TOTAL_LEVELS))
+														.executes(ctx -> points(ctx, false))))))
+						.then(Commands.literal("set")
+								.then(Commands.argument("targets", EntityArgument.players())
+										.then(Commands.argument("skill", StringArgumentType.word())
+												.suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+														Arrays.stream(SkillNode.values()).map(SkillNode::getSerializedName), builder))
+												.then(Commands.argument("level", IntegerArgumentType.integer(0, 3))
+														.executes(SkillsCommand::setLevel)))))
+						.then(whole("max", "commands.jessemod.skills.max", data -> SkillData.maxed()))
+						.then(whole("reset", "commands.jessemod.skills.reset", SkillData::reset))));
 	}
 
-	private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> change(String name, boolean grant) {
+	/** A subcommand that changes each target's whole tree the same way. */
+	private static LiteralArgumentBuilder<CommandSourceStack> whole(String name, String messageKey, UnaryOperator<SkillData> change) {
 		return Commands.literal(name)
 				.then(Commands.argument("targets", EntityArgument.players())
-						.then(Commands.argument("unlock", StringArgumentType.word())
-								.suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
-										Stream.concat(Stream.of(ALL), Arrays.stream(Unlock.values()).map(Unlock::getSerializedName)), builder))
-								.executes(ctx -> apply(ctx, grant))));
+						.executes(ctx -> {
+							Collection<ServerPlayer> targets = EntityArgument.getPlayers(ctx, "targets");
+							for (ServerPlayer player : targets) SkillManager.set(player, change.apply(SkillTree.data(player)));
+							ctx.getSource().sendSuccess(() -> Component.translatable(messageKey, targets.size()), true);
+							return targets.size();
+						}));
 	}
 
-	private static int apply(CommandContext<CommandSourceStack> ctx, boolean grant) throws CommandSyntaxException {
+	private static int points(CommandContext<CommandSourceStack> ctx, boolean add) throws CommandSyntaxException {
 		Collection<ServerPlayer> targets = EntityArgument.getPlayers(ctx, "targets");
-		List<Unlock> unlocks = parse(StringArgumentType.getString(ctx, "unlock"));
-		int changed = 0;
+		int amount = IntegerArgumentType.getInteger(ctx, "amount");
 		for (ServerPlayer player : targets) {
-			changed += grant ? Unlocks.grant(player, unlocks) : Unlocks.revoke(player, unlocks);
+			SkillData data = SkillTree.data(player);
+			SkillManager.set(player, data.withPoints(add ? data.points() + amount : amount));
 		}
-		int total = changed;
-		String key = grant ? "commands.jessemod.skills.unlocked" : "commands.jessemod.skills.locked";
-		ctx.getSource().sendSuccess(() -> Component.translatable(key, total, targets.size()), true);
-		return total;
+		String key = add ? "commands.jessemod.skills.points.add" : "commands.jessemod.skills.points.set";
+		ctx.getSource().sendSuccess(() -> Component.translatable(key, amount, targets.size()), true);
+		return targets.size();
 	}
 
-	private static List<Unlock> parse(String id) throws CommandSyntaxException {
-		if (ALL.equals(id)) return List.of(Unlock.values());
-		Unlock unlock = Unlock.byId(id);
-		if (unlock == null) throw UNKNOWN.create(id);
-		return List.of(unlock);
+	private static int setLevel(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+		Collection<ServerPlayer> targets = EntityArgument.getPlayers(ctx, "targets");
+		String id = StringArgumentType.getString(ctx, "skill");
+		SkillNode node = SkillNode.byId(id);
+		if (node == null) throw UNKNOWN.create(id);
+		int level = Math.min(IntegerArgumentType.getInteger(ctx, "level"), node.maxLevel);
+		for (ServerPlayer player : targets) SkillManager.set(player, SkillTree.data(player).withLevel(node, level));
+		ctx.getSource().sendSuccess(() -> Component.translatable("commands.jessemod.skills.set",
+				node.displayName(), level, targets.size()), true);
+		return targets.size();
 	}
 
 	private static int list(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
 		ServerPlayer player = EntityArgument.getPlayer(ctx, "player");
-		var unlocked = Unlocks.get(player);
-		if (unlocked.isEmpty()) {
-			ctx.getSource().sendSuccess(() -> Component.translatable("commands.jessemod.skills.list.none", player.getDisplayName()), false);
-		} else {
-			Component names = ComponentUtils.formatList(unlocked.stream().map(Unlock::displayName).toList(), Component.literal(", "));
-			ctx.getSource().sendSuccess(() -> Component.translatable("commands.jessemod.skills.list", player.getDisplayName(), names), false);
+		SkillData data = SkillTree.data(player);
+		ctx.getSource().sendSuccess(() -> Component.translatable("commands.jessemod.skills.list",
+				player.getDisplayName(), data.points(), data.spent(), SkillNode.TOTAL_LEVELS), false);
+		for (SkillBranch branch : SkillBranch.values()) {
+			List<Component> levels = new ArrayList<>();
+			for (SkillNode node : SkillNode.values()) {
+				if (node.branch == branch && data.level(node) > 0) {
+					levels.add(Component.translatable("commands.jessemod.skills.list.level", node.displayName(),
+							data.level(node), node.maxLevel));
+				}
+			}
+			Component line = levels.isEmpty() ? Component.translatable("commands.jessemod.skills.list.empty")
+					: ComponentUtils.formatList(levels, Component.literal(", "));
+			ctx.getSource().sendSuccess(() -> Component.translatable("commands.jessemod.skills.list.branch",
+					branch.displayName(), line), false);
 		}
-		return unlocked.size();
+		return data.spent();
 	}
 }

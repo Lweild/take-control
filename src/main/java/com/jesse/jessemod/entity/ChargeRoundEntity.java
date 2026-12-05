@@ -38,12 +38,18 @@ public class ChargeRoundEntity extends Entity {
 			SynchedEntityData.defineId(ChargeRoundEntity.class, EntityDataSerializers.INT);
 	private static final EntityDataAccessor<Integer> DATA_TARGET =
 			SynchedEntityData.defineId(ChargeRoundEntity.class, EntityDataSerializers.INT);
+	/** Blocks per tick; synced so the client's homing matches the server's (Charge's ultimate makes it 6x faster). */
+	private static final EntityDataAccessor<Float> DATA_SPEED =
+			SynchedEntityData.defineId(ChargeRoundEntity.class, EntityDataSerializers.FLOAT);
 
-	private static final double SPEED = 1.5;
+	private static final float BASE_SPEED = 1.5f;
 	private static final double HOMING = 0.12;
+	/** Lifetime at the base speed; faster rounds live shorter, so the range stays the same. */
 	private static final int MAX_LIFE = 80;
 
 	private float directDamage = 10f;
+	/** Blast damage at the centre (falls off to a quarter at the edge). */
+	private float blastDamage = PowerConfig.CHARGE_BLAST_DAMAGE;
 	/** Blast radius in blocks (depends on how many rounds the shot fired). */
 	private float blastRadius = 3f;
 	private int life;
@@ -53,21 +59,30 @@ public class ChargeRoundEntity extends Entity {
 		this.noPhysics = true;
 	}
 
-	public static ChargeRoundEntity create(Level level, Player owner, Vec3 pos, Vec3 dir, LivingEntity target, float damage, float blastRadius) {
+	/** {@code speedMultiplier}: how many times faster than normal it flies (1 normally). */
+	public static ChargeRoundEntity create(Level level, Player owner, Vec3 pos, Vec3 dir, LivingEntity target,
+										   float damage, float blastDamage, float blastRadius, float speedMultiplier) {
 		ChargeRoundEntity e = new ChargeRoundEntity(ModEntities.CHARGE_ROUND, level);
 		e.entityData.set(DATA_OWNER, owner.getId());
 		e.entityData.set(DATA_TARGET, target == null ? -1 : target.getId());
+		e.entityData.set(DATA_SPEED, BASE_SPEED * speedMultiplier);
 		e.directDamage = damage;
+		e.blastDamage = blastDamage;
 		e.blastRadius = blastRadius;
 		e.setPos(pos);
-		e.setDeltaMovement(dir.normalize().scale(SPEED));
+		e.setDeltaMovement(dir.normalize().scale(BASE_SPEED * speedMultiplier));
 		return e;
+	}
+
+	private double speed() {
+		return entityData.get(DATA_SPEED);
 	}
 
 	@Override
 	protected void defineSynchedData(SynchedEntityData.Builder builder) {
 		builder.define(DATA_OWNER, -1);
 		builder.define(DATA_TARGET, -1);
+		builder.define(DATA_SPEED, BASE_SPEED);
 	}
 
 	@Override
@@ -80,8 +95,8 @@ public class ChargeRoundEntity extends Entity {
 
 		Entity target = level.getEntity(entityData.get(DATA_TARGET));
 		if (target != null && target.isAlive() && life > 2) {
-			Vec3 desired = target.getBoundingBox().getCenter().subtract(position()).normalize().scale(SPEED);
-			vel = vel.add(desired.subtract(vel).scale(HOMING)).normalize().scale(SPEED);
+			Vec3 desired = target.getBoundingBox().getCenter().subtract(position()).normalize().scale(speed());
+			vel = vel.add(desired.subtract(vel).scale(HOMING)).normalize().scale(speed());
 		}
 
 		Vec3 start = position();
@@ -104,7 +119,7 @@ public class ChargeRoundEntity extends Entity {
 				explode(serverLevel, entityHit.getLocation(), owner);
 				return;
 			}
-			if (blockHit.getType() != HitResult.Type.MISS || life > MAX_LIFE) {
+			if (blockHit.getType() != HitResult.Type.MISS || life > MAX_LIFE * BASE_SPEED / speed()) {
 				explode(serverLevel, hitEnd, owner);
 				return;
 			}
@@ -120,7 +135,7 @@ public class ChargeRoundEntity extends Entity {
 	private void explode(ServerLevel level, Vec3 at, Entity owner) {
 		DamageSource source = level.damageSources().explosion(this, owner);
 		// Vanilla reaches entities within 2 x power, so power = radius / 2. Damage is ours (see below).
-		level.explode(this, source, new SparingCalculator(owner), at.x, at.y, at.z, blastRadius / 2f, false, Level.ExplosionInteraction.NONE);
+		level.explode(this, source, new SparingCalculator(owner, blastDamage), at.x, at.y, at.z, blastRadius / 2f, false, Level.ExplosionInteraction.NONE);
 		if (blastRadius > 4f) {
 			// Vanilla shows one puff whatever the size; scatter more so a big blast looks big.
 			level.sendParticles(ParticleTypes.EXPLOSION, at.x, at.y, at.z, (int) (blastRadius * 2),
@@ -132,13 +147,16 @@ public class ChargeRoundEntity extends Entity {
 	/**
 	 * Explosion rules: no block damage; the shooter, their seized allies and dropped items/XP
 	 * (loot from the first round's kills) are unharmed; damage falls off linearly from
-	 * {@link PowerConfig#CHARGE_BLAST_DAMAGE} at the centre to a quarter of it at the edge.
+	 * {@code centerDamage} ({@link PowerConfig#CHARGE_BLAST_DAMAGE} with the shooter's weapon
+	 * skills) at the centre to a quarter of it at the edge.
 	 */
 	private static final class SparingCalculator extends ExplosionDamageCalculator {
 		private final Entity owner;
+		private final float centerDamage;
 
-		SparingCalculator(Entity owner) {
+		SparingCalculator(Entity owner, float centerDamage) {
 			this.owner = owner;
+			this.centerDamage = centerDamage;
 		}
 
 		@Override
@@ -154,7 +172,7 @@ public class ChargeRoundEntity extends Entity {
 		public float getEntityDamageAmount(Explosion explosion, Entity entity, float seenPercent) {
 			double reach = explosion.radius() * 2.0;
 			double f = Math.min(1.0, entity.getBoundingBox().getCenter().distanceTo(explosion.center()) / reach);
-			return (float) (PowerConfig.CHARGE_BLAST_DAMAGE * seenPercent * (1.0 - 0.75 * f));
+			return (float) (centerDamage * seenPercent * (1.0 - 0.75 * f));
 		}
 
 		@Override

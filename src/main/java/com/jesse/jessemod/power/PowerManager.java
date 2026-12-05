@@ -3,10 +3,13 @@ package com.jesse.jessemod.power;
 import com.jesse.jessemod.ability.EvadeAbility;
 import com.jesse.jessemod.ability.LaunchAbility;
 import com.jesse.jessemod.ability.LevitateAbility;
+import com.jesse.jessemod.ability.ProjectileSlow;
 import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.item.WeaponFiring;
 import com.jesse.jessemod.network.ModPayloads;
 import com.jesse.jessemod.registry.ModAttachments;
+import com.jesse.jessemod.skill.SkillManager;
+import com.jesse.jessemod.skill.SkillTree;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -18,7 +21,8 @@ public final class PowerManager {
 	private PowerManager() {}
 
 	public static PowerState get(ServerPlayer player) {
-		return player.getAttachedOrCreate(ModAttachments.POWER_STATE, PowerState::new);
+		return player.getAttachedOrCreate(ModAttachments.POWER_STATE,
+				() -> new PowerState(SkillTree.maxAmmo(player), SkillTree.maxEnergy(player)));
 	}
 
 	// ---- Energy ---------------------------------------------------------------
@@ -38,15 +42,24 @@ public final class PowerManager {
 		return true;
 	}
 
+	/** Give energy back (a cancelled or stopped power), up to the player's max. */
+	public static void refundEnergy(ServerPlayer player, PowerState state, float amount) {
+		state.energy = Math.min(SkillTree.maxEnergy(player), state.energy + amount);
+	}
+
 	// ---- Ammo -----------------------------------------------------------------
 
 	/**
 	 * Spend ammo for one shot. The last shot is always allowed even if it costs
 	 * more than what's left; hitting zero overheats the weapon, which then must
 	 * refill to full before it can fire again.
+	 * <p>
+	 * Once the Weapon cooling skill is maxed there's no overheating: a shot just needs enough
+	 * ammo for its full cost, and an empty magazine refills at the normal rate.
 	 */
 	public static boolean trySpendAmmo(ServerPlayer player, PowerState state, float cost) {
-		if (state.overheated || state.ammo <= 0f) {
+		boolean overheats = SkillTree.overheats(player);
+		if (state.overheated || state.ammo <= 0f || (!overheats && state.ammo < cost - 0.01f)) {
 			if (state.dryFireCooldown <= 0) {
 				player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
 						SoundEvents.DISPENSER_FAIL, SoundSource.PLAYERS, 0.6f, 1.4f);
@@ -58,7 +71,7 @@ public final class PowerManager {
 			state.ammo = state.ammo - cost;
 			// Snap float crumbs to zero (e.g. 3 Charge rounds of 33.33.. from 100).
 			if (state.ammo < 0.01f) state.ammo = 0f;
-			if (state.ammo <= 0f) {
+			if (state.ammo <= 0f && overheats) {
 				state.overheated = true;
 				player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
 						SoundEvents.FIRE_EXTINGUISH, SoundSource.PLAYERS, 0.6f, 1.6f);
@@ -68,8 +81,9 @@ public final class PowerManager {
 		return true;
 	}
 
-	public static boolean canFire(PowerState state) {
-		return !state.overheated && state.ammo > 0f;
+	/** Give ammo back (Grip's ultimate, Evade's ammo refund), up to the player's max. Doesn't end an overheat. */
+	public static void refundAmmo(ServerPlayer player, PowerState state, float amount) {
+		state.ammo = Math.min(SkillTree.maxAmmo(player), state.ammo + amount);
 	}
 
 	// ---- Tick -----------------------------------------------------------------
@@ -86,39 +100,46 @@ public final class PowerManager {
 		if (state.dryFireCooldown > 0) state.dryFireCooldown--;
 		if (state.evadeCooldown > 0) state.evadeCooldown--;
 
-		regenerateAmmo(state);
-		regenerateEnergy(state);
+		regenerateAmmo(player, state);
+		regenerateEnergy(player, state);
+		SkillManager.updateAttributes(player);
 
 		WeaponFiring.tick(player, state);
 		LaunchAbility.tick(player, state);
 		LevitateAbility.tick(player, state);
 		EvadeAbility.tick(player, state);
 		ShieldAbility.tick(player);
+		ProjectileSlow.tick(player);
 
 		sync(player, state);
 	}
 
-	private static void regenerateAmmo(PowerState state) {
+	private static void regenerateAmmo(ServerPlayer player, PowerState state) {
+		float max = SkillTree.maxAmmo(player);
+		if (state.ammo > max) state.ammo = max; // the max went down (skill reset)
+		if (state.overheated && !SkillTree.overheats(player)) state.overheated = false;
 		if (state.ammoRegenDelay > 0) {
 			state.ammoRegenDelay--;
 			return;
 		}
-		if (state.ammo < PowerConfig.MAX_AMMO) {
+		if (state.ammo < max) {
 			float rate = state.overheated ? PowerConfig.OVERHEAT_REGEN_PER_TICK : PowerConfig.AMMO_REGEN_PER_TICK;
-			state.ammo = Math.min(PowerConfig.MAX_AMMO, state.ammo + rate);
+			state.ammo = Math.min(max, state.ammo + rate * SkillTree.ammoRegenMultiplier(player));
 		}
-		if (state.overheated && state.ammo >= PowerConfig.MAX_AMMO) {
+		if (state.overheated && state.ammo >= max) {
 			state.overheated = false;
 		}
 	}
 
-	private static void regenerateEnergy(PowerState state) {
+	private static void regenerateEnergy(ServerPlayer player, PowerState state) {
+		float max = SkillTree.maxEnergy(player);
+		if (state.energy > max) state.energy = max;
 		if (state.energyRegenDelay > 0) {
 			state.energyRegenDelay--;
 			return;
 		}
-		if (state.energy < PowerConfig.MAX_ENERGY) {
-			state.energy = Math.min(PowerConfig.MAX_ENERGY, state.energy + PowerConfig.ENERGY_REGEN_PER_TICK);
+		if (state.energy < max) {
+			state.energy = Math.min(max, state.energy + SkillTree.energyRegenPerTick(player));
 		}
 	}
 

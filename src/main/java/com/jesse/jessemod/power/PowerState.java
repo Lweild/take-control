@@ -6,11 +6,11 @@ package com.jesse.jessemod.power;
  * death/relog: ammo and energy refill, levitation ends, nothing is held.
  */
 public final class PowerState {
-	public float ammo = PowerConfig.MAX_AMMO;
+	public float ammo;
 	public boolean overheated;
 	public int ammoRegenDelay;
 
-	public float energy = PowerConfig.MAX_ENERGY;
+	public float energy;
 	public int energyRegenDelay;
 
 	/** Mirrors the client's levitation phase (the client runs the state machine). */
@@ -39,6 +39,12 @@ public final class PowerState {
 	public boolean dashStopPending;
 	public double dashX;
 	public double dashZ;
+
+	/** Starts full: {@code ammo} and {@code energy} are the player's maximums (see SkillTree). */
+	public PowerState(float ammo, float energy) {
+		this.ammo = ammo;
+		this.energy = energy;
+	}
 
 	/** Throttles the "click" sound when trying to fire an overheated weapon. */
 	public int dryFireCooldown;
