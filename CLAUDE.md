@@ -141,6 +141,10 @@ gate itself since it runs the physics). `/jessemod skills` (`command/SkillsComma
 levels, maxes and resets; how points are earned in play isn't designed yet, so ask before adding a source. The gametest
 starts with `testLocks` (+ `testSkillTree`), which ends by `set`-ting a kit that unlocks every ability at levels
 matching the old defaults (no stat skills), so the later tests keep base numbers.
+Points can be bought with XP: `SkillManager.buyPoint` (`BuySkillPoint` payload, the screen's Buy button)
+takes `SkillTree.XP_PER_POINT` (160, the XP of levels 0-10) off with `giveExperiencePoints(-n)`, so it costs
+points, not levels. `SkillTree.totalXp` derives the player's XP from level + bar (vanilla's `totalExperience`
+drifts after `/xp set ... levels`).
 
 **Shared logic** used by both the client highlight/prompts and the server checks lives in common code so they
 can't disagree: `LaunchAbility.isLaunchable` / `isPickableMob` / `isPickableProjectile`, `SeizeAbility.isSeizableType` /

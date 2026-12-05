@@ -66,6 +66,12 @@ Skill 1 needs nothing; 2, 3 and 4 need skill 1 at max level; 5 needs skill 4 at 
 Click a skill to spend a point (it pulses when you can); hover it to see every level. **Reset tree**
 (click it twice) gives every spent point back.
 
+**Getting points:** the **Buy point** button trades **160 XP** for one ability point. That's the XP
+it takes to go from level 0 to level 10, and it comes off your XP bar as points, not as 10 levels.
+At level 10 a point takes you to level 0, but at level 30 it only takes you to level 28, because
+higher levels hold more XP. You can't buy more points than the whole tree needs (52, spent and
+unspent together).
+
 A new player starts with an empty tree: only the **Grip** form and **basic Launch** (blocks from the
 world, one at a time). Using something you haven't unlocked shows **"Locked: …"** on the action bar,
 and the HUD follows the tree: the form wheel greys out locked forms (tapping Switch Form skips them),
@@ -221,7 +227,7 @@ Code defaults live in `power/PowerConfig.java` and `power/WeaponForm.java`.
 
 - [ ] **Weapon mods**: per-form upgrades (damage, spread, ammo cost...). See `WeaponForm`.
 - [ ] **Personal mods**: equippable perks for the player (more health, energy, faster regen, ability tweaks).
-- [ ] **Ability points in play**: the skill tree works, but points only come from `/jessemod skills points` so far.
+- [ ] **More ways to earn points**: points come from trading XP (Buy point) and `/jessemod skills points`; advancements or rare drops could add more.
 - [ ] **Ground slam**: slam down from levitation. See `LevitateAbility`.
 
 ## Development

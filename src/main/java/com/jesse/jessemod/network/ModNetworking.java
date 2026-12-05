@@ -33,6 +33,7 @@ public final class ModNetworking {
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.Recall.TYPE, ModPayloads.Recall.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.SpendSkillPoint.TYPE, ModPayloads.SpendSkillPoint.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.ResetSkills.TYPE, ModPayloads.ResetSkills.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.BuySkillPoint.TYPE, ModPayloads.BuySkillPoint.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.PowerSync.TYPE, ModPayloads.PowerSync.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.ConfigSync.TYPE, ModPayloads.ConfigSync.CODEC);
 
@@ -69,6 +70,8 @@ public final class ModNetworking {
 			SkillNode[] nodes = SkillNode.values();
 			if (payload.node() >= 0 && payload.node() < nodes.length) SkillManager.tryUpgrade(ctx.player(), nodes[payload.node()]);
 		});
+		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.BuySkillPoint.TYPE,
+				(payload, ctx) -> SkillManager.buyPoint(ctx.player()));
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.ResetSkills.TYPE,
 				(payload, ctx) -> SkillManager.reset(ctx.player()));
 	}

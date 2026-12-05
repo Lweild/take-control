@@ -82,6 +82,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 			ctx.waitTicks(5);
 
 			testLocks(ctx); // also tests the skill tree; ends with every ability unlocked for the tests below
+			testBuySkillPoints(ctx);
 			testFiringAndAiming(ctx);
 			testFormWheel(ctx);
 			testFormDamage(ctx);
@@ -181,6 +182,68 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 	private float ammo() {
 		return server.computeOnServer(s -> PowerManager.get(player(s)).ammo);
+	}
+
+	// ---- Buying ability points with XP ------------------------------------------
+
+	private void buySkillPoint(ClientGameTestContext ctx) {
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.BuySkillPoint()));
+		ctx.waitTicks(3);
+	}
+
+	private void setXpLevel(int level) {
+		server.runCommand("xp set @a " + level + " levels");
+		server.runCommand("xp set @a 0 points");
+	}
+
+	private int skillPoints() {
+		return server.computeOnServer(s -> SkillTree.data(player(s)).points());
+	}
+
+	private int xpLevel() {
+		return server.computeOnServer(s -> player(s).experienceLevel);
+	}
+
+	/** One point costs the XP of levels 0-10 (160), taken off as points: at level 30 that's under 2 levels. */
+	private void testBuySkillPoints(ClientGameTestContext ctx) {
+		SkillData saved = server.computeOnServer(s -> SkillTree.data(player(s)));
+		server.runOnServer(s -> SkillManager.set(player(s), SkillData.EMPTY));
+		check(SkillTree.XP_PER_POINT == 160, "a point should cost the 160 XP of levels 0-10, got " + SkillTree.XP_PER_POINT);
+
+		setXpLevel(9); // 135 XP: not enough
+		ctx.waitTicks(3);
+		buySkillPoint(ctx);
+		check(skillPoints() == 0 && xpLevel() == 9, "at level 9 a point can't be bought, points " + skillPoints() + ", level " + xpLevel());
+
+		setXpLevel(10); // exactly 160 XP
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
+		ctx.waitTicks(5);
+		ctx.takeScreenshot("jessemod_skill_tree_buy"); // Buy / Reset / Done along the bottom
+		ctx.setScreen(() -> null);
+		ctx.waitTicks(2);
+		buySkillPoint(ctx);
+		check(skillPoints() == 1 && xpLevel() == 0, "level 10 should buy 1 point and leave level 0, points " + skillPoints() + ", level " + xpLevel());
+
+		setXpLevel(30);
+		ctx.waitTicks(3);
+		int xpBefore = server.computeOnServer(s -> SkillTree.totalXp(player(s)));
+		buySkillPoint(ctx);
+		int xpAfter = server.computeOnServer(s -> SkillTree.totalXp(player(s)));
+		check(skillPoints() == 2, "level 30 should buy a point, points " + skillPoints());
+		check(Math.abs(xpBefore - xpAfter - SkillTree.XP_PER_POINT) <= 1, "a point should cost 160 XP points, cost " + (xpBefore - xpAfter));
+		check(xpLevel() == 28, "160 XP at level 30 is under 2 levels (not 10): level should be 28, got " + xpLevel());
+
+		// Enough points for the whole tree already: no more.
+		server.runOnServer(s -> SkillManager.set(player(s), SkillData.EMPTY.withPoints(SkillNode.TOTAL_LEVELS)));
+		setXpLevel(30);
+		ctx.waitTicks(3);
+		buySkillPoint(ctx);
+		check(skillPoints() == SkillNode.TOTAL_LEVELS && xpLevel() == 30, "with points for the whole tree, buying should be refused");
+
+		server.runOnServer(s -> SkillManager.set(player(s), saved));
+		setXpLevel(0);
+		ctx.waitTicks(3);
 	}
 
 	// ---- Soulbound Service Weapon ------------------------------------------------

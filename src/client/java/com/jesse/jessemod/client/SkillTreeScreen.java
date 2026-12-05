@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -63,6 +64,9 @@ public class SkillTreeScreen extends Screen {
 	private static final Map<SkillNode, ItemStack> ICONS = new EnumMap<>(SkillNode.class);
 
 	private Button resetButton;
+	private Button buyButton;
+	/** XP the Buy button's tooltip was last built for (rebuilt only when it changes). */
+	private int buyTooltipXp = -1;
 	private int resetConfirm;
 	private float scale = 1f;
 	private int centerX;
@@ -137,12 +141,15 @@ public class SkillTreeScreen extends Screen {
 		scale = Math.min(1f, Math.min((bottom - top) / (2f * TREE_HALF_HEIGHT), (width - 16) / (2f * TREE_HALF_WIDTH)));
 
 		int buttonY = height - FOOTER + 6;
+		buyButton = addRenderableWidget(Button.builder(Component.translatable("screen.jessemod.skill_tree.buy", SkillTree.XP_PER_POINT),
+				b -> ClientPlayNetworking.send(new ModPayloads.BuySkillPoint())).bounds(width / 2 - 154, buttonY, 100, 20).build());
 		resetButton = addRenderableWidget(Button.builder(Component.translatable("screen.jessemod.skill_tree.reset"), b -> onReset())
-				.bounds(width / 2 - 154, buttonY, 150, 20).build());
+				.bounds(width / 2 - 50, buttonY, 100, 20).build());
 		addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
-				.bounds(width / 2 + 4, buttonY, 150, 20).build());
+				.bounds(width / 2 + 54, buttonY, 100, 20).build());
 		resetConfirm = 0;
 		updateResetButton();
+		updateBuyButton();
 	}
 
 	private void onReset() {
@@ -163,10 +170,24 @@ public class SkillTreeScreen extends Screen {
 				: Component.translatable("screen.jessemod.skill_tree.reset"));
 	}
 
+	/** Buy: active when the trade would go through; the tooltip explains the cost and what you have. */
+	private void updateBuyButton() {
+		LocalPlayer player = minecraft.player;
+		if (player == null) return;
+		buyButton.active = SkillTree.canBuyPoint(player);
+		int xp = SkillTree.totalXp(player);
+		if (xp != buyTooltipXp) {
+			buyTooltipXp = xp;
+			buyButton.setTooltip(Tooltip.create(Component.translatable("screen.jessemod.skill_tree.buy.tooltip",
+					SkillTree.XP_PER_POINT, SkillTree.XP_LEVELS_PER_POINT, xp)));
+		}
+	}
+
 	@Override
 	public void tick() {
 		if (resetConfirm > 0) resetConfirm--;
 		updateResetButton();
+		updateBuyButton();
 	}
 
 	@Override

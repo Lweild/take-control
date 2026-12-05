@@ -73,6 +73,25 @@ public final class SkillManager {
 				SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.6f, 1.4f);
 	}
 
+	/** Trade {@link SkillTree#XP_PER_POINT} XP points for one ability point (skill tree screen). */
+	public static void buyPoint(ServerPlayer player) {
+		SkillData data = SkillTree.data(player);
+		if (data.spent() + data.points() >= SkillNode.TOTAL_LEVELS) {
+			player.sendOverlayMessage(Component.translatable("message.jessemod.skill_points_full").withStyle(ChatFormatting.RED));
+			return;
+		}
+		int have = SkillTree.totalXp(player);
+		if (have < SkillTree.XP_PER_POINT) {
+			player.sendOverlayMessage(Component.translatable("message.jessemod.skill_points_need_xp",
+					SkillTree.XP_PER_POINT, have).withStyle(ChatFormatting.RED));
+			return;
+		}
+		player.giveExperiencePoints(-SkillTree.XP_PER_POINT); // points, not levels: drops whole levels only as the bar runs out
+		set(player, data.withPoints(data.points() + 1));
+		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.8f, 0.7f);
+	}
+
 	/** Every level back as points (from the screen's Reset button or the command). */
 	public static void reset(ServerPlayer player) {
 		set(player, SkillTree.data(player).reset());

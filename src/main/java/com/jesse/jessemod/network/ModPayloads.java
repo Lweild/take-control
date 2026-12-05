@@ -186,6 +186,17 @@ public final class ModPayloads {
 		}
 	}
 
+	/** Skill tree screen's Buy button: trade XP for one ability point. */
+	public record BuySkillPoint() implements CustomPacketPayload {
+		public static final Type<BuySkillPoint> TYPE = payloadType("buy_skill_point");
+		public static final StreamCodec<RegistryFriendlyByteBuf, BuySkillPoint> CODEC = StreamCodec.unit(new BuySkillPoint());
+
+		@Override
+		public Type<BuySkillPoint> type() {
+			return TYPE;
+		}
+	}
+
 	/** Skill tree screen's Reset button: every spent point back. */
 	public record ResetSkills() implements CustomPacketPayload {
 		public static final Type<ResetSkills> TYPE = payloadType("reset_skills");
