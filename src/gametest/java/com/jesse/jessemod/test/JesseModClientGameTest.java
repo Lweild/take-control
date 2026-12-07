@@ -782,6 +782,16 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(4);
 		BlockPos highlighted = ctx.computeOnClient(mc -> ClientAbilityController.highlightedBlock());
 		check(block.equals(highlighted), "looking at cobblestone should highlight it, highlighted " + highlighted);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.outlineVisible()), "with the weapon in hand the outline should show");
+
+		// Weapon not in hand (an empty hotbar slot): the target is still picked, but no outline is drawn.
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[8]);
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> !ClientAbilityController.outlineVisible() && block.equals(ClientAbilityController.highlightedBlock())),
+				"without the weapon in hand the outline should hide (the block is still the Launch target)");
+		ctx.takeScreenshot("jessemod_launch_no_outline_without_weapon");
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[0]);
+		ctx.waitTicks(3);
 
 		// Grab, then cancel: the block flies home and is placed again; energy refunded.
 		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);

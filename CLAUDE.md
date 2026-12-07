@@ -108,6 +108,8 @@ removal. Non-owners: `Soulbound.refuseIfNotOwner` in `WeaponFiring.onTrigger`, f
 Seized mobs carry a persistent, client-synced `SEIZED_BY` UUID attachment; their AI is rebuilt on entity load.
 Out of combat (vanilla `lastHurtMob`/`lastHurtByMob` timestamps + target) they fade to death (`SeizeAbility.tickVisuals`).
 Client glow (Launch targets orange, seized mobs blue) goes through `ClientAbilityController.glowColor`.
+The Launch pick-up outline (`Gizmos.cuboid` in `ClientAbilityController.tick`) is drawn only with the Service
+Weapon in either hand (`outlineVisible`); targeting still runs without it, so Launch works empty-handed.
 
 **Launch objects.** `entity/LaunchedBlockEntity` has a synced *kind*: world block, mob body (synced entity-type id;
 the mob is killed on pickup), caught projectile (same id field, drawn by the projectile's own renderer; which ones is the
