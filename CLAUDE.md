@@ -99,6 +99,14 @@ owner-only pickup (`setTarget`); `Soulbound.tick` catches it 8 blocks under the 
 removal. Non-owners: `Soulbound.refuseIfNotOwner` in `WeaponFiring.onTrigger`, form switching, and
 `ClientWeaponController`.
 
+**Shot particles:** hitscan forms pick their trail/impact in `WeaponFiring.shotParticles` (one look per form).
+Charge rounds draw their own trail client-side; the core line is spawned through `entity/TrailParticles` (a hook the
+client sets, giving long-lived particles with a remover) so it never fades in flight, and
+`ChargeRoundEntity.onClientRemoval` removes it when the round detonates. The trail is drawn from an
+`END_CLIENT_TICK` hook (`ChargeRoundEntity.clientTrailTick`), not the entity's own tick: the user's pack runs Entity
+Culling with `tickCulling`, which stops ticking the model-less round ~24 blocks out (the dev client doesn't have it).
+Each call draws from where the last line ended (`trailEnd`) to the round's server-synced position, so jumps leave no gaps.
+
 **Service Weapon look:** `assets/jessemod/items/service_weapon.json` is a `minecraft:select` on the
 `jessemod:weapon_form` component (case names = `WeaponForm` serialized ids), one model + 16x16 texture per form
 (`service_weapon_<form>`); `models/item/service_weapon.json` holds the shared hand transforms.
@@ -115,7 +123,9 @@ Weapon in either hand (`outlineVisible`); targeting still runs without it, so La
 the mob is killed on pickup), caught projectile (same id field, drawn by the projectile's own renderer; which ones is the
 `jessemod:launchable_projectiles` entity tag), or inventory block. The server-only `returnStack` is what cancel gives
 back (arrow pickup item / the consumed block item). Projectiles and dense objects hit mobs behind their target
-(`hitCollateral`, mobs only). Damage goes through `impactDamage(owner)` so Launch skills apply. Sneak + Launch picks the hotbar slot via `LaunchAbility.findInventoryBlockSlot`.
+(`hitCollateral`, mobs only). Damage goes through `impactDamage(owner)` so Launch skills apply. Sneak + Launch picks the offhand/hotbar slot via `LaunchAbility.findInventoryBlockSlot`; with Catch it also takes
+arrows (`isLaunchableArrow`), which become a projectile-kind object (`LaunchedBlockEntity.createArrowFromInventory`).
+A projectile thrown with no glowing target aims at `LaunchAbility.crosshairPoint` (hitscan, 128 blocks); flight has no gravity.
 The entity type is `noSave`, so anything it carries must be settled synchronously when its owner leaves:
 `LaunchAbility.settleAll` runs from `PlayerListMixin` (logout, before vanilla saves the player), `SERVER_STOPPING` and
 `AFTER_PLAYER_CHANGE_LEVEL`. Modes HELD / LAUNCHED / RETURNING; it runs the same movement

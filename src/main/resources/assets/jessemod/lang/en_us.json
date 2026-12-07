@@ -40,7 +40,7 @@
 	"hud.jessemod.launch_shielded": "[%s] Lower your shield to launch",
 	"hud.jessemod.seize": "[%s] Seize %s",
 
-	"message.jessemod.launch_no_blocks": "No blocks in your offhand or hotbar to launch",
+	"message.jessemod.launch_no_blocks": "No blocks or arrows in your offhand or hotbar to launch",
 	"message.jessemod.shield_up": "Lower your shield first",
 	"message.jessemod.no_weapon": "Hold the Service Weapon to change its form",
 	"message.jessemod.form_switched": "Form: %s",

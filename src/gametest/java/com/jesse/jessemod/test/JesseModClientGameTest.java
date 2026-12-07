@@ -10,6 +10,7 @@ import com.jesse.jessemod.client.SkillTreeScreen;
 import com.jesse.jessemod.client.config.JesseModConfigScreen;
 import com.jesse.jessemod.config.JesseModConfig;
 import com.jesse.jessemod.entity.LaunchDamage;
+import com.jesse.jessemod.entity.ChargeRoundEntity;
 import com.jesse.jessemod.entity.LaunchedBlockEntity;
 import com.jesse.jessemod.item.ServiceWeaponItem;
 import com.jesse.jessemod.network.ModPayloads;
@@ -693,7 +694,9 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.getInput().lookAt(base.offset(0, 1, 3));
 		ctx.waitTicks(3);
 		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
-		ctx.waitTicks(4);
+		ctx.waitTicks(1);
+		ctx.takeScreenshot("jessemod_shot_shatter"); // embers + smoke, muzzle puff
+		ctx.waitTicks(3);
 		check(server.computeOnServer(s -> zombiesNear(s, close, 1.5).isEmpty()), "Shatter at 3 m should one-shot a zombie");
 
 		// Pierce one-shots a zombie hiding behind a 1-block-thick wall.
@@ -711,7 +714,9 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.takeScreenshot("jessemod_hud_pierce_charging"); // 3-segment ring + inner charge arc half full
 		ctx.waitTicks(WeaponForm.PIERCE.cooldown + 6 - 10);
 		ctx.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
-		ctx.waitTicks(4);
+		ctx.waitTicks(1);
+		ctx.takeScreenshot("jessemod_shot_pierce"); // white beam, blue soul fire at the end
+		ctx.waitTicks(3);
 		check(server.computeOnServer(s -> zombiesNear(s, behind, 1.5).isEmpty()),
 				"Pierce should one-shot a zombie through a 1-block wall");
 
@@ -767,6 +772,30 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 			return left.isEmpty() ? 0f : left.getFirst().getHealth();
 		});
 		check(bystanderHealth < 20f, "the Charge blast radius should reach a mob 3 blocks away, its health " + bystanderHealth);
+
+		// The Charge trail stays whole for the round's flight and goes when it detonates.
+		clearArena();
+		refill();
+		server.runCommand("time set noon"); // daylight for the screenshot; the arena has no zombies to burn
+		ctx.getInput().lookAt(base.offset(0, 2, 60));
+		ctx.waitTicks(3);
+		ctx.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(12);
+		ctx.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(30); // well past a dust particle's normal lifetime
+		ctx.takeScreenshot("jessemod_charge_trail"); // the line runs back to near the gun
+		server.runCommand("time set midnight");
+		java.util.concurrent.atomic.AtomicReference<ChargeRoundEntity> round = new java.util.concurrent.atomic.AtomicReference<>();
+		int points = ctx.computeOnClient(mc -> {
+			List<ChargeRoundEntity> rounds = mc.level.getEntitiesOfClass(ChargeRoundEntity.class, mc.player.getBoundingBox().inflate(120));
+			if (rounds.isEmpty()) return -1;
+			round.set(rounds.getFirst());
+			return rounds.getFirst().trailPoints();
+		});
+		check(points >= 100, "a Charge round 30 ticks into its flight should still show its whole trail, points " + points);
+		ctx.waitTicks(70); // past its 80-tick life: it has detonated
+		check(ctx.computeOnClient(mc -> round.get().isRemoved() && round.get().trailPoints() == 0),
+				"the Charge trail should go once the round detonates");
 
 		setForm(ctx, WeaponForm.GRIP);
 		clearArena();
@@ -952,7 +981,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		server.runOnServer(s -> {
 			Inventory inv = player(s).getInventory();
 			inv.setItem(1, ItemStack.EMPTY);
-			inv.setItem(5, new ItemStack(Items.ARROW, 4));
+			inv.setItem(5, new ItemStack(Items.STICK, 4));
 			inv.setItem(20, new ItemStack(Items.STONE, 5)); // main inventory, not the hotbar
 		});
 		check(server.computeOnServer(s -> LaunchAbility.findInventoryBlockSlot(player(s)) == -1), "no hotbar blocks: nothing to pick");
@@ -978,6 +1007,34 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(25);
 		check(zombieHealth(target) < 20f, "the obsidian should hit its target, health " + zombieHealth(target));
 		check(zombieHealth(behind) < 20f, "dense blocks should also hit the zombie behind the target, health " + zombieHealth(behind));
+
+		// Arrows: Sneak + Launch takes one from the offhand, like a block. Thrown with no glowing
+		// target, it flies straight at the crosshair (here a spot up and to the right on a wall).
+		clearArena();
+		refill();
+		server.runCommand(String.format("fill %d %d %d %d %d %d minecraft:stone",
+				base.getX() - 4, base.getY(), base.getZ() + 8, base.getX() + 4, base.getY() + 5, base.getZ() + 8));
+		server.runOnServer(s -> player(s).setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.ARROW, 3)));
+		ctx.getInput().lookAt(base.offset(2, 3, 8));
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> LaunchAbility.findInventoryBlockSlot(player(s)) == Inventory.SLOT_OFFHAND),
+				"Sneak + Launch should pick the offhand arrows");
+		sneakLaunch(ctx);
+		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isProjectile()),
+				"Sneak + Launch should hold an arrow from the inventory");
+		check(server.computeOnServer(s -> player(s).getOffhandItem().getCount() == 2), "one arrow should be used up");
+		ctx.waitTicks(4);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(1);
+		double aim = server.computeOnServer(s -> {
+			List<LaunchedBlockEntity> flying = player(s).level().getEntitiesOfClass(LaunchedBlockEntity.class,
+					player(s).getBoundingBox().inflate(12), LaunchedBlockEntity::isProjectile);
+			if (flying.isEmpty()) return -1.0;
+			LaunchedBlockEntity arrow = flying.getFirst();
+			Vec3 toCrosshair = LaunchAbility.crosshairPoint(player(s)).subtract(arrow.center()).normalize();
+			return arrow.getDeltaMovement().normalize().dot(toCrosshair);
+		});
+		check(aim > 0.999, "a thrown arrow should fly straight at the crosshair (direction match " + aim + ")");
 
 		// Put things back the way the other tests expect.
 		server.runOnServer(s -> {

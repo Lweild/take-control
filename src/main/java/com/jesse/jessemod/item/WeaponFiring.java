@@ -12,6 +12,8 @@ import com.jesse.jessemod.power.Targeting;
 import com.jesse.jessemod.power.WeaponForm;
 import com.jesse.jessemod.soulbound.Soulbound;
 import com.jesse.jessemod.skill.SkillTree;
+import net.minecraft.core.particles.DustParticleOptions;
+import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.server.level.ServerLevel;
@@ -191,8 +193,11 @@ public final class WeaponFiring {
 				damage.merge(hit.entity(), baseDamage * falloff(form, hit.distance()) * head, Float::sum);
 				if (hit.headshot()) headshots.putIfAbsent(hit.entity(), hit.point());
 			}
-			Hitscan.trail(level, pierce ? ParticleTypes.END_ROD : ParticleTypes.ELECTRIC_SPARK, muzzle, result.end(), pierce ? 0.5 : 1.4);
-			level.sendParticles(ParticleTypes.CRIT, result.end().x, result.end().y, result.end().z, 2, 0.05, 0.05, 0.05, 0.1);
+			shotParticles(level, form, muzzle, result.end());
+		}
+		if (form == WeaponForm.SHATTER) {
+			// One muzzle blast per shell, not per pellet.
+			level.sendParticles(ParticleTypes.POOF, muzzle.x, muzzle.y, muzzle.z, 4, 0.05, 0.05, 0.05, 0.03);
 		}
 		double knockback = switch (form) {
 			case SHATTER -> 0.15;
@@ -213,6 +218,40 @@ public final class WeaponFiring {
 			default -> {}
 		}
 		return !damage.isEmpty();
+	}
+
+	/** Spin's tracer: small dust in the form's gold. */
+	private static final DustParticleOptions SPIN_TRACER = new DustParticleOptions(WeaponForm.SPIN.color & 0xFFFFFF, 0.6f);
+
+	/**
+	 * Each hitscan form has its own look, so you can tell them apart at a glance:
+	 * Grip electric sparks, Shatter embers with smoke, Spin a thin gold tracer, Pierce a white
+	 * beam ending in blue soul fire. (Charge rounds draw their own trail.)
+	 */
+	private static void shotParticles(ServerLevel level, WeaponForm form, Vec3 muzzle, Vec3 end) {
+		switch (form) {
+			case GRIP -> {
+				Hitscan.trail(level, ParticleTypes.ELECTRIC_SPARK, muzzle, end, 1.4);
+				impact(level, ParticleTypes.CRIT, end, 2, 0.1);
+			}
+			case SHATTER -> {
+				Hitscan.trail(level, ParticleTypes.SMALL_FLAME, muzzle, end, 1.8);
+				impact(level, ParticleTypes.SMOKE, end, 2, 0.02);
+			}
+			case SPIN -> {
+				Hitscan.trail(level, SPIN_TRACER, muzzle, end, 1.0);
+				impact(level, ParticleTypes.WAX_ON, end, 2, 0.5);
+			}
+			case PIERCE -> {
+				Hitscan.trail(level, ParticleTypes.END_ROD, muzzle, end, 0.5);
+				impact(level, ParticleTypes.SOUL_FIRE_FLAME, end, 6, 0.04);
+			}
+			default -> {}
+		}
+	}
+
+	private static void impact(ServerLevel level, ParticleOptions particle, Vec3 at, int count, double speed) {
+		level.sendParticles(particle, at.x, at.y, at.z, count, 0.05, 0.05, 0.05, speed);
 	}
 
 	/** A burst of sparks on each head hit, and vanilla's arrow "ding" for the shooter only. */

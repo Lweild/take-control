@@ -158,6 +158,23 @@ public class LaunchedBlockEntity extends Entity {
 		return e;
 	}
 
+	/**
+	 * An arrow taken from the owner's inventory (Sneak + Launch): a projectile like a caught arrow,
+	 * appearing just in front of them. {@code taken} (the consumed arrow, empty in creative) drops on cancel.
+	 */
+	public static LaunchedBlockEntity createArrowFromInventory(Level level, EntityType<?> arrowType, Player owner, int slot, ItemStack taken) {
+		LaunchedBlockEntity e = new LaunchedBlockEntity(ModEntities.LAUNCHED_BLOCK, level);
+		e.entityData.set(DATA_KIND, KIND_PROJECTILE);
+		e.entityData.set(DATA_MOB_TYPE, BuiltInRegistries.ENTITY_TYPE.getId(arrowType));
+		e.entityData.set(DATA_OWNER, owner.getId());
+		e.entityData.set(DATA_ORIGIN, owner.blockPosition());
+		e.entityData.set(DATA_SLOT, (byte) slot);
+		e.returnStack = taken;
+		Vec3 start = owner.getEyePosition().add(owner.getViewVector(1f).scale(0.8));
+		e.setPos(start.x, start.y - e.halfHeight(), start.z);
+		return e;
+	}
+
 	@Override
 	protected void defineSynchedData(SynchedEntityData.Builder builder) {
 		builder.define(DATA_KIND, KIND_BLOCK);

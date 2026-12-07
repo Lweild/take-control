@@ -29,6 +29,10 @@ import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.item.Items;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.EmptyBlockGetter;
@@ -157,8 +161,18 @@ public final class LaunchAbility {
 				&& isLaunchable(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, blockItem.getBlock().defaultBlockState());
 	}
 
+	/** An arrow item (arrow, spectral, tipped): launchable from the inventory once projectiles can be caught. */
+	public static boolean isLaunchableArrow(Player player, ItemStack stack) {
+		return !stack.isEmpty() && stack.is(ItemTags.ARROWS) && Unlocks.has(player, Unlock.LAUNCH_PROJECTILES);
+	}
+
+	/** What Sneak + Launch can take from a slot: a launchable block, or an arrow. */
+	private static boolean isLaunchableFromInventory(Player player, ItemStack stack) {
+		return isLaunchableItem(stack) || isLaunchableArrow(player, stack);
+	}
+
 	/**
-	 * Which inventory slot Sneak + Launch takes a block from, or -1 if none:
+	 * Which inventory slot Sneak + Launch takes a block or an arrow from, or -1 if none:
 	 * <ol>
 	 *   <li>the offhand;</li>
 	 *   <li>the hotbar to the right of the Service Weapon, nearest first;</li>
@@ -169,15 +183,15 @@ public final class LaunchAbility {
 	 */
 	public static int findInventoryBlockSlot(Player player) {
 		Inventory inventory = player.getInventory();
-		if (isLaunchableItem(inventory.getItem(Inventory.SLOT_OFFHAND))) return Inventory.SLOT_OFFHAND;
+		if (isLaunchableFromInventory(player, inventory.getItem(Inventory.SLOT_OFFHAND))) return Inventory.SLOT_OFFHAND;
 		int hotbar = Inventory.getSelectionSize();
 		int anchor = weaponHotbarSlot(player);
-		if (isLaunchableItem(inventory.getItem(anchor))) return anchor; // only when the weapon isn't there
+		if (isLaunchableFromInventory(player, inventory.getItem(anchor))) return anchor; // only when the weapon isn't there
 		for (int i = anchor + 1; i < hotbar; i++) {
-			if (isLaunchableItem(inventory.getItem(i))) return i;
+			if (isLaunchableFromInventory(player, inventory.getItem(i))) return i;
 		}
 		for (int i = anchor - 1; i >= 0; i--) {
-			if (isLaunchableItem(inventory.getItem(i))) return i;
+			if (isLaunchableFromInventory(player, inventory.getItem(i))) return i;
 		}
 		return -1;
 	}
@@ -247,10 +261,14 @@ public final class LaunchAbility {
 		if (!PowerManager.trySpendEnergy(player, state, SkillTree.launchCost(player))) return;
 
 		ItemStack stack = player.getInventory().getItem(invSlot);
-		BlockState blockState = ((BlockItem) stack.getItem()).getBlock().defaultBlockState();
+		boolean arrow = isLaunchableArrow(player, stack);
+		EntityType<?> arrowType = stack.is(Items.SPECTRAL_ARROW) ? EntityTypes.SPECTRAL_ARROW : EntityTypes.ARROW;
+		BlockState blockState = arrow ? null : ((BlockItem) stack.getItem()).getBlock().defaultBlockState();
 		// Creative doesn't use up items (like placing); then there's nothing to give back either.
 		ItemStack taken = player.hasInfiniteMaterials() ? ItemStack.EMPTY : stack.split(1);
-		LaunchedBlockEntity object = LaunchedBlockEntity.createFromInventory(player.level(), blockState, player, freeSlot(held), taken);
+		LaunchedBlockEntity object = arrow
+				? LaunchedBlockEntity.createArrowFromInventory(player.level(), arrowType, player, freeSlot(held), taken)
+				: LaunchedBlockEntity.createFromInventory(player.level(), blockState, player, freeSlot(held), taken);
 		player.level().addFreshEntity(object);
 		state.heldIds.add(object.getId());
 		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
@@ -346,17 +364,36 @@ public final class LaunchAbility {
 		held.sort(leftToRight);
 		targets.sort(leftToRight);
 
+		Vec3 crosshair = null; // worked out once, only if a projectile needs it
 		for (int i = 0; i < held.size(); i++) {
 			LaunchedBlockEntity object = held.get(i);
 			Entity target = targets.isEmpty() ? null : targets.get(i * targets.size() / held.size());
-			Vec3 dir = target != null
-					? target.getBoundingBox().getCenter().subtract(object.center())
-					: player.getViewVector(1f);
+			Vec3 dir;
+			if (target != null) {
+				dir = target.getBoundingBox().getCenter().subtract(object.center());
+			} else if (object.isProjectile()) {
+				// No glowing target: arrows fly in a straight line to exactly where the crosshair is
+				// (they're held off to the side, so the plain view direction would miss it).
+				if (crosshair == null) crosshair = crosshairPoint(player);
+				dir = crosshair.subtract(object.center());
+			} else {
+				dir = player.getViewVector(1f);
+			}
 			object.launch(target, dir);
 		}
 		state.heldIds.clear();
 		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
 				SoundEvents.BREEZE_SHOOT, SoundSource.PLAYERS, 1.0f, 0.7f);
+	}
+
+	/** Far enough that an arrow aimed at open sky still flies straight along the crosshair. */
+	private static final double CROSSHAIR_RANGE = 128.0;
+
+	/** The point under the crosshair: the first mob or block along the view, or far along it. */
+	public static Vec3 crosshairPoint(ServerPlayer player) {
+		Hitscan.Result trace = Hitscan.trace(player.level(), player, player.getEyePosition(), player.getViewVector(1f),
+				CROSSHAIR_RANGE, 1, 0);
+		return trace.hits().isEmpty() ? trace.end() : trace.hits().getFirst().point();
 	}
 
 	// ---- Cancel ---------------------------------------------------------------

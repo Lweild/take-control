@@ -30,6 +30,9 @@ import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Charge-form round: a slow, lightly homing grenade that explodes on contact. It has no model;
  * the client draws a thick glowing trail of particles instead.
@@ -49,8 +52,24 @@ public class ChargeRoundEntity extends Entity {
 	/** The round has no model (NoopRenderer): it's drawn entirely by this trail. */
 	private static final DustParticleOptions CORE = new DustParticleOptions(0xFF5533, 1.8f);
 	private static final DustParticleOptions GLOW = new DustParticleOptions(0xFFC040, 1.0f);
-	/** Trail points per tick, spread along the 1.5 blocks it moved, so the line has no gaps. */
+	/** A thinner core for the stretch near the shooter, where full-size dust fills the view. */
+	private static final DustParticleOptions CORE_NEAR = new DustParticleOptions(0xFF5533, 0.6f);
+	/** Points per 1.5 blocks of path (one tick's move), so the line has no gaps. */
 	private static final int TRAIL_STEPS = 5;
+	private static final double TRAIL_SPACING = SPEED / TRAIL_STEPS;
+	/** A jump longer than this (a teleport) isn't bridged with trail. */
+	private static final double MAX_GAP = 12.0;
+	/** Long enough that the core line never fades in flight; it's removed when the round is. */
+	private static final int TRAIL_LIFETIME = MAX_LIFE + 40;
+	/** Within 2 blocks of the shooter's eyes trail points fade normally; out to 6 they're kept but thin. */
+	private static final double FADE_DISTANCE_SQR = 2.0 * 2.0;
+	private static final double THIN_DISTANCE_SQR = 6.0 * 6.0;
+
+	/** Client: removers for this round's core trail, so the whole line stays until it detonates. */
+	private final List<Runnable> trail = new ArrayList<>();
+	/** Client: where the trail drawn so far ends. Server position updates can move the round past it. */
+	private Vec3 trailEnd;
+	private int trailCount;
 
 	private float directDamage = 10f;
 	/** Blast damage at the centre (falls off to a quarter at the edge). */
@@ -121,27 +140,77 @@ public class ChargeRoundEntity extends Entity {
 				explode(serverLevel, hitEnd, owner);
 				return;
 			}
-		} else {
-			drawTrail(level, start, vel);
 		}
 
 		setDeltaMovement(vel);
 		setPos(end);
 	}
 
-	/** Client: a dense glowing line along this tick's path, plus a smoke tail and the odd spark. */
-	private void drawTrail(Level level, Vec3 start, Vec3 vel) {
-		for (int i = 0; i < TRAIL_STEPS; i++) {
-			Vec3 p = start.add(vel.scale(i / (double) TRAIL_STEPS));
-			level.addParticle(CORE, true, true, p.x, p.y, p.z, 0, 0, 0);
+	/**
+	 * Client, once per client tick (from {@code END_CLIENT_TICK}, not the entity's own tick):
+	 * a dense glowing line from where the last call's line ended to where the round is now,
+	 * plus a smoke tail and the odd spark. Driven from outside because performance mods (Entity
+	 * Culling's tick culling) stop ticking an entity they think can't be seen, and this one has
+	 * no model; its position still arrives from the server every tick, so the line keeps up.
+	 */
+	public void clientTrailTick() {
+		Level level = level();
+		Entity owner = level.getEntity(entityData.get(DATA_OWNER));
+		Vec3 now = position();
+		Vec3 from = trailEnd != null && trailEnd.distanceTo(now) <= MAX_GAP ? trailEnd : now;
+		Vec3 path = now.subtract(from);
+		int steps = (int) Math.ceil(path.length() / TRAIL_SPACING);
+		for (int i = 0; i < steps; i++) {
+			Vec3 p = from.add(path.scale(i / (double) steps));
+			addTrailPoint(level, p, owner, trailCount++ % 2 == 0);
 			level.addParticle(ParticleTypes.FLAME, true, true, p.x + jitter(0.06), p.y + jitter(0.06), p.z + jitter(0.06),
 					jitter(0.01), jitter(0.01), jitter(0.01));
 		}
-		level.addParticle(GLOW, true, true, start.x, start.y, start.z, 0, 0, 0);
-		level.addParticle(ParticleTypes.LARGE_SMOKE, start.x, start.y, start.z, 0, 0.01, 0);
-		if (life % 2 == 0) {
-			level.addParticle(ParticleTypes.ELECTRIC_SPARK, true, true, start.x, start.y, start.z, jitter(0.2), jitter(0.2), jitter(0.2));
+		trailEnd = now;
+		level.addParticle(GLOW, true, true, now.x, now.y, now.z, 0, 0, 0);
+		level.addParticle(ParticleTypes.LARGE_SMOKE, now.x, now.y, now.z, 0, 0.01, 0);
+		if (trailCount % 4 < 2) {
+			level.addParticle(ParticleTypes.ELECTRIC_SPARK, true, true, now.x, now.y, now.z, jitter(0.2), jitter(0.2), jitter(0.2));
 		}
+	}
+
+	/**
+	 * A core-trail point that lives until the round goes, with a glowing flame on every other one
+	 * so the line still shows at night (dust is lit by the world). Near the shooter the line is
+	 * thin and flameless (full-size, it fills the first-person view with big squares), and the
+	 * first couple of blocks fade normally.
+	 */
+	private void addTrailPoint(Level level, Vec3 p, Entity owner, boolean flame) {
+		TrailParticles.Spawner spawner = TrailParticles.spawner;
+		double distSqr = owner == null ? Double.MAX_VALUE : owner.getEyePosition().distanceToSqr(p);
+		if (spawner == null || distSqr <= FADE_DISTANCE_SQR) {
+			level.addParticle(CORE_NEAR, true, true, p.x, p.y, p.z, 0, 0, 0);
+			return;
+		}
+		if (distSqr <= THIN_DISTANCE_SQR) {
+			keepParticle(spawner, CORE_NEAR, p);
+			return;
+		}
+		keepParticle(spawner, CORE, p);
+		if (flame) keepParticle(spawner, ParticleTypes.FLAME, p);
+	}
+
+	private void keepParticle(TrailParticles.Spawner spawner, net.minecraft.core.particles.ParticleOptions particle, Vec3 p) {
+		Runnable remover = spawner.spawn(particle, p.x, p.y, p.z, TRAIL_LIFETIME);
+		if (remover != null) trail.add(remover);
+	}
+
+	/** Client: the round has detonated (or left view), so the trail it drew goes with it. */
+	@Override
+	public void onClientRemoval() {
+		super.onClientRemoval();
+		trail.forEach(Runnable::run);
+		trail.clear();
+	}
+
+	/** Client: how many core-trail points are alive right now (for the gametest). */
+	public int trailPoints() {
+		return trail.size();
 	}
 
 	private double jitter(double size) {
@@ -149,6 +218,13 @@ public class ChargeRoundEntity extends Entity {
 	}
 
 	private void explode(ServerLevel level, Vec3 at, Entity owner) {
+		// The client's trail ends where it last saw the round; close the gap to the blast point.
+		Vec3 from = position();
+		Vec3 gap = at.subtract(from);
+		for (int i = 0; i <= TRAIL_STEPS; i++) {
+			Vec3 p = from.add(gap.scale(i / (double) TRAIL_STEPS));
+			level.sendParticles(CORE, true, true, p.x, p.y, p.z, 1, 0, 0, 0, 0);
+		}
 		DamageSource source = level.damageSources().explosion(this, owner);
 		// Vanilla reaches entities within 2 x power, so power = radius / 2. Damage is ours (see below).
 		level.explode(this, source, new SparingCalculator(owner, blastDamage), at.x, at.y, at.z, blastRadius / 2f, false, Level.ExplosionInteraction.NONE);

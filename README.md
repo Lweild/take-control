@@ -16,8 +16,8 @@ prompts always show your real key.
 | Fire Service Weapon | Left-click | Grip/Shatter: shoot per click (hold to repeat) · Spin: hold to fire · Pierce/Charge: hold to charge, release to fire. Never mines or punches while the weapon is in your main hand |
 | Aim | Right-click (hold) | Zoom in and tighten the spread (60% less); slower movement, no sprint. You can fire while aiming |
 | Switch Weapon Form | `Z` | **Hold** to open the form wheel: move the mouse toward a form (the camera stays still) and release to switch to it; release without pointing to cancel. **Tap** to cycle Grip → Shatter → Spin → Pierce → Charge (Sneak + tap to go backwards). Works with the weapon in either hand; you can't fire while the wheel is open |
-| Launch | `R` | Empty-handed: pick up the **outlined** object (the outline only shows while you hold the Service Weapon, in either hand; Launch works without it too): a nearby **projectile** first (arrow, fireball...; needs the Catch skill), else the body of a mob at ≤25% health (needs Launch Mastery), else a block. While holding: throw everything at the **glowing** mob(s), or straight ahead if none |
-| Launch from inventory | Sneak + `R` | (Needs Heavy Launch.) Take one block from your **offhand**, or else from the **hotbar**: the nearest block to the right of the Service Weapon, or if there's none, the nearest to its left. Food, tools and other items are never taken, nor blocks outside the hotbar. Works while holding objects too |
+| Launch | `R` | Empty-handed: pick up the **outlined** object (the outline only shows while you hold the Service Weapon, in either hand; Launch works without it too): a nearby **projectile** first (arrow, fireball...; needs the Catch skill), else the body of a mob at ≤25% health (needs Launch Mastery), else a block. While holding: throw everything at the **glowing** mob(s), or straight ahead if none (projectiles fly straight at whatever is under the crosshair, with no drop) |
+| Launch from inventory | Sneak + `R` | (Needs Heavy Launch.) Take one block (or, with Catch, one arrow: normal, tipped or spectral) from your **offhand**, or else from the **hotbar**: the nearest one to the right of the Service Weapon, or if there's none, the nearest to its left. Food, tools and other items are never taken, nor anything outside the hotbar. Works while holding objects too |
 | Add to Launch | Right-click (while holding) | Pick up another outlined projectile / weakened mob / block, up to 3 objects (needs Launch Mastery); Sneak + right-click takes one from the inventory instead. (Right-click only does this while you're holding something; otherwise it aims as normal) |
 | Cancel Launch | `V` | World blocks fly back and are placed where they came from (or just above, if that spot is now taken). Inventory blocks fly back into your inventory. Arrows drop as an arrow item (if they could have been picked up); other projectiles vanish. Bodies vanish: the mob is already dead. Energy is refunded |
 | Seize | `G` | Take control of the weakened enemy under the crosshair (a `[G] Seize …` prompt appears when it's possible) |
@@ -169,6 +169,11 @@ height (from a little below the eyes to the top of the hitbox). Shatter counts i
 only the pellets that hit the head get the bonus. You hear a "ding" and see sparks at the head.
 Charge rounds explode, so they never headshot.
 
+**Shot visuals**: each form looks different. Grip leaves electric sparks, Shatter a spray of embers
+(and a puff at the muzzle), Spin a thin gold tracer, Pierce a white beam that ends in blue soul fire.
+Charge rounds draw a thick fiery line that stays visible all the way from the gun until the round
+detonates.
+
 **Launch**: launchable blocks are solid, breakable, non-container blocks (obsidian yes;
 bedrock, chests and doors no). The same rule applies to blocks taken from your inventory. If the
 crosshair isn't on one, the nearest exposed block near where you look is picked.
@@ -178,8 +183,10 @@ crosshair isn't on one, the nearest exposed block near where you look is picked.
   before mobs and blocks. They deal 18 (+15 / 30 / 45% from Catch); fireballs don't explode.
 - **Collateral:** projectiles and dense objects keep going through their target: mobs up to 4 blocks
   behind it, along the flight line, take 75% of the hit. Walls stop them.
-- **From the inventory** (Sneak + Launch): the block is used up when thrown. In creative nothing
-  is used up.
+- **From the inventory** (Sneak + Launch): the block or arrow is used up when thrown (cancelling gives it
+  back). In creative nothing is used up. Arrows count as projectiles (18 damage, collateral, Catch bonus).
+- **Aim:** with a glowing mob, everything homes in on it. With none, projectiles fly in a straight line
+  to the point under the crosshair (no gravity, no drop); blocks and bodies go straight ahead.
 
 - **Mobs** (with Launch Mastery): any mob at ≤25% health (except the Wither and Ender Dragon) can be picked up.
   Picking it up **kills it** (normal loot and XP, credited to you) and you hold its limp body.
