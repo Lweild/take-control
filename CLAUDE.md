@@ -136,7 +136,7 @@ ammo/energy/shield to the new maxima), `tryUpgrade`/`reset` (from the `SpendSkil
 `client/SkillTreeScreen`), the speed/health attribute modifiers (reconciled every tick; the FOV mixin divides the
 speed one back out) and the Core mastery food-on-kill. `power/Unlock` maps each unlock to a node + level and
 `power/Unlocks.has` just compares levels. Server entry points early-return with `Unlocks.refuseIfLocked`
-("Locked: …"); Launch checks sit inside the shared `findProjectile` / `isPickableMob` and `Unlocks.maxHeld`, so the
+(silent on purpose: a locked key just does nothing); Launch checks sit inside the shared `findProjectile` / `isPickableMob` and `Unlocks.maxHeld`, so the
 client outline agrees. Lowering the Shield and Cancel Launch are never locked. The client checks the same `Unlocks`
 before sending (`ClientAbilityController`, `ClientFormWheel`, `ClientWeaponController`, `ClientLevitation`, which must
 gate itself since it runs the physics). `/jessemod skills` (`command/SkillsCommand`, op level 2) gives points, sets

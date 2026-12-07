@@ -6,8 +6,6 @@ import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.item.ServiceWeaponItem;
 import com.jesse.jessemod.registry.ModComponents;
 import com.jesse.jessemod.skill.SkillTree;
-import net.minecraft.ChatFormatting;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -52,14 +50,11 @@ public final class Unlocks {
 	}
 
 	/**
-	 * True (and an action-bar "Locked: ..." message) if the player can't use {@code unlock} yet.
-	 * Use it as an early return, like {@code ShieldAbility.refuseIfShielded}.
+	 * True if the player can't use {@code unlock} yet. Silent on purpose: pressing the key of a
+	 * locked power just does nothing. Use it as an early return, like {@code ShieldAbility.refuseIfShielded}.
 	 */
 	public static boolean refuseIfLocked(Player player, Unlock unlock) {
-		if (has(player, unlock)) return false;
-		player.sendOverlayMessage(Component.translatable("message.jessemod.locked", unlock.displayName())
-				.withStyle(ChatFormatting.RED));
-		return true;
+		return !has(player, unlock);
 	}
 
 	// ---- Losing an unlock (server only) ----------------------------------------------

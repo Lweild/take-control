@@ -179,10 +179,7 @@ public class ServiceWeaponItem extends Item {
 		if (stack == null) return;
 		WeaponForm current = getForm(stack);
 		WeaponForm next = nextUnlockedForm(player, current, backwards);
-		if (next == current) {
-			player.sendOverlayMessage(Component.translatable("message.jessemod.no_other_forms").withStyle(ChatFormatting.RED));
-			return;
-		}
+		if (next == current) return; // no other form unlocked: nothing happens
 		applyForm(player, stack, next);
 	}
 

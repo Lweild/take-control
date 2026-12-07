@@ -1213,10 +1213,12 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(5);
 		Vec3 before = server.computeOnServer(s -> player(s).position());
 		ctx.getInput().pressKey(ModKeyMappings.EVADE);
-		ctx.waitTicks(10);
+		// 7 ticks: the dash covers 10 blocks in 4 (2.5 blocks a tick); the old 1.5 needed 7 plus the round trip.
+		ctx.waitTicks(7);
 		Vec3 after = server.computeOnServer(s -> player(s).position());
 		double moved = Math.hypot(after.x - before.x, after.z - before.z);
-		check(moved > 8.5 && moved < 11.5, "Evade with no movement keys should dash ~10 blocks forward, moved " + moved);
+		check(moved > 8.5 && moved < 11.5, "Evade with no movement keys should dash ~10 blocks forward within 7 ticks, moved " + moved);
+		ctx.waitTicks(3);
 		check(after.z < before.z, "facing north, the dash should go north (-Z)");
 
 		// Config: changing a value and applying it takes effect; defaults stay untouched.

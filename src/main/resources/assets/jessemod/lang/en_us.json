@@ -137,11 +137,9 @@
 	"death.attack.jessemod.launch": "%1$s was crushed by debris",
 	"death.attack.jessemod.launch.player": "%1$s was crushed by debris launched by %2$s",
 
-	"message.jessemod.locked": "Locked: %s (see the skill tree)",
 	"message.jessemod.skill_maxed": "%s is already at max level",
 	"message.jessemod.skill_requires": "%2$s must be at max level first",
 	"message.jessemod.skill_no_points": "No ability points left",
-	"message.jessemod.no_other_forms": "No other weapon forms unlocked yet",
 
 	"unlock.jessemod.form_shatter": "Shatter form",
 	"unlock.jessemod.form_spin": "Spin form",
