@@ -2,6 +2,7 @@ package com.jesse.jessemod;
 
 import com.jesse.jessemod.ability.EvadeAbility;
 import com.jesse.jessemod.ability.LaunchAbility;
+import com.jesse.jessemod.ability.LevitateAbility;
 import com.jesse.jessemod.ability.SeizeAbility;
 import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.command.SkillsCommand;
@@ -58,6 +59,7 @@ public class JesseMod implements ModInitializer {
 		// Order matters: a parry blocks a hit first, so it costs the shield nothing.
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register(EvadeAbility::allowDamage);
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register(ShieldAbility::allowDamage);
+		ServerLivingEntityEvents.ALLOW_DAMAGE.register(LevitateAbility::allowDamage);
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> ShieldAbility.onDeath(entity));
 		// Skill tree effects outside the power code: food on hostile kills, attribute bonuses after respawn.
 		ServerLivingEntityEvents.AFTER_DEATH.register(SkillManager::onDeath);

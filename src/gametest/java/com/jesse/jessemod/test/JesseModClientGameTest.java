@@ -1,5 +1,6 @@
 package com.jesse.jessemod.test;
 
+import com.jesse.jessemod.ability.GroundSlamAbility;
 import com.jesse.jessemod.ability.LaunchAbility;
 import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.client.ClientAbilityController;
@@ -37,6 +38,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.CameraType;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -712,7 +714,8 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		refill();
 		Vec3 mid = floorPos(0, 10);
 		spawnZombie(mid);
-		ctx.getInput().lookAt(base.offset(0, 1, 10));
+		// Chest height: the block-centre aim (1.5 up) is on the head zone's edge, and headshots would kill.
+		ctx.runOnClient(mc -> mc.player.lookAt(EntityAnchorArgument.Anchor.EYES, mid.add(0, 0.9, 0)));
 		ctx.waitTicks(3 + WeaponForm.SHATTER.cooldown);
 		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
 		ctx.waitTicks(4);
@@ -1333,6 +1336,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 			boolean hurt = p.hurtServer(level, level.damageSources().mobAttack(zombie), 4f);
 			check(!hurt, "a parry should block a melee hit");
 			check(zombie.getDeltaMovement().horizontalDistance() > 0.1, "a parried attacker should be knocked back");
+			check(zombie.getHealth() < zombie.getMaxHealth() - 2f, "a parried hit (4, before armor) should be dealt back to the attacker, its health " + zombie.getHealth());
 			zombie.discard();
 			Arrow arrow = EntityTypes.ARROW.create(level, EntitySpawnReason.COMMAND);
 			arrow.setPos(p.getX(), p.getY() + 1.0, p.getZ() - 3.0);
@@ -1349,6 +1353,8 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		});
 		// Full speed: vanilla's own bounce (when a hit is merely cancelled) is only ~0.15 blocks/tick.
 		check(arrowVz < -1.0, "a parried arrow should fly straight back north at full speed, its z velocity " + arrowVz);
+		check(server.computeOnServer(s -> player(s).level().getEntity(arrowId) instanceof Arrow arrow && arrow.getOwner() == player(s)),
+				"a parried arrow should become the parrying player's, so it hurts whoever it hits back");
 		check(Math.abs(energy() - (PowerConfig.MAX_ENERGY - 2 * half)) < 0.01f,
 				"blocking twice in one parry should not charge again, energy " + energy());
 		ctx.waitTicks(10);
@@ -1727,7 +1733,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		double h1 = heightAboveFloor();
 		ctx.waitTicks(10);
 		double slowDrop = h1 - heightAboveFloor();
-		check(slowDrop > 0.6 && slowDrop < 2.2, "descent should start as a slow drift (~3 blocks/s), dropped " + slowDrop + " in 10 ticks");
+		check(slowDrop > 1.0 && slowDrop < 3.0, "descent should start as a slow drift (~6 blocks/s), dropped " + slowDrop + " in 10 ticks");
 
 		// Space while descending toggles a normal (faster) fall...
 		ctx.getInput().holdKeyFor(options -> options.keyJump, 2);
@@ -1767,6 +1773,121 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitFor(mc -> mc.player.onGround(), 400);
 		ctx.waitTicks(5);
 		check(server.computeOnServer(s -> player(s).getHealth()) >= health, "dropping early must not cause fall damage");
+
+		// 6) Ground Slam looking straight down: dive, hit a zombie near the landing spot (not one far off).
+		clearArena();
+		refill();
+		ctx.getInput().lookAt(0f, 90f);
+		ctx.waitTicks(5);
+		doublePressAndHoldJump(ctx, 80);
+		Vec3 over = server.computeOnServer(s -> player(s).position());
+		Vec3 nearZombie = new Vec3(over.x + 2.5, base.getY(), over.z);
+		Vec3 farZombie = new Vec3(over.x - 7.5, base.getY(), over.z);
+		spawnZombie(nearZombie);
+		spawnZombie(farZombie);
+		ctx.waitTicks(5);
+		ctx.getInput().pressKey(ModKeyMappings.GROUND_SLAM);
+		ctx.waitTicks(2);
+		check(clientPhase(ctx) == LevitationPhase.SLAM, "the Ground Slam key while levitating should dive, phase " + clientPhase(ctx));
+		int diveTicks = ctx.waitFor(mc -> mc.player.onGround(), 60);
+		check(diveTicks < 15, "a slam should reach the ground from ~10 blocks fast, took " + diveTicks + " ticks");
+		ctx.waitTicks(5);
+		check(clientPhase(ctx) == LevitationPhase.NONE, "landing should end the slam");
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).levitation) == LevitationPhase.NONE, "the server should end the slam too");
+		float nearHealth = server.computeOnServer(s -> zombiesNear(s, nearZombie, 2.0).stream().map(Zombie::getHealth).findFirst().orElse(0f));
+		float slamDamage = server.computeOnServer(s -> GroundSlamAbility.centerDamage(player(s)));
+		check(Math.abs(slamDamage - PowerConfig.CHARGE_BLAST_DAMAGE * server.computeOnServer(s -> SkillTree.weaponDamageMultiplier(player(s), WeaponForm.CHARGE))) < 1.0E-4f,
+				"a slam should deal a Charge round's blast damage, got " + slamDamage);
+		check(nearHealth < 12f, "a slam should hit a zombie 2.5 blocks away hard, health " + nearHealth);
+		float farHealth = server.computeOnServer(s -> zombiesNear(s, farZombie, 2.0).stream().map(Zombie::getHealth).findFirst().orElse(0f));
+		check(farHealth >= 20f, "a zombie 7.5 blocks away is outside the slam, health " + farHealth);
+		check(server.computeOnServer(s -> player(s).getHealth()) >= health, "a slam landing must not cause fall damage");
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).energy) <= PowerConfig.MAX_ENERGY - PowerConfig.SLAM_COST + 1f,
+				"a slam should cost " + PowerConfig.SLAM_COST + " energy");
+		ctx.takeScreenshot("jessemod_ground_slam");
+
+		// 7) Aimed: the slam dives at the ground under the crosshair, here 8 blocks ahead.
+		clearArena();
+		refill();
+		ctx.getInput().lookAt(0f, 0f);
+		ctx.waitTicks(5);
+		doublePressAndHoldJump(ctx, 80);
+		Vec3 aimed = floorPos(0, 8);
+		spawnZombie(floorPos(1, 8));
+		ctx.getInput().lookAt(base.offset(0, -1, 8)); // the floor block's centre: its top face is aimed.y
+		ctx.waitTicks(3);
+		Vec3 planned = ctx.computeOnClient(mc -> ClientLevitation.planSlam(mc.player).landing());
+		check(planned != null && Math.abs(planned.y - aimed.y) < 0.01 && Math.hypot(planned.x - aimed.x, planned.z - aimed.z) < 1.0,
+				"the slam outline should be on the aimed floor, at " + planned);
+		ctx.takeScreenshot("jessemod_slam_outline"); // orange blast ring on the floor ahead
+		ctx.getInput().pressKey(ModKeyMappings.GROUND_SLAM);
+		ctx.waitFor(mc -> mc.player.onGround(), 60);
+		ctx.waitTicks(5);
+		Vec3 landed = server.computeOnServer(s -> player(s).position());
+		check(Math.hypot(landed.x - aimed.x, landed.z - aimed.z) < 1.5,
+				"an aimed slam should land where the crosshair was, " + aimed + ", landed at " + landed);
+		float aimedHealth = server.computeOnServer(s -> zombiesNear(s, floorPos(1, 8), 2.0).stream().map(Zombie::getHealth).findFirst().orElse(0f));
+		check(aimedHealth < 14f, "an aimed slam should hit the zombie next to the spot, health " + aimedHealth);
+		check(server.computeOnServer(s -> player(s).getHealth()) >= health, "an aimed slam must not cause fall damage");
+
+		// 8) Aimed at a platform's top close to its near edge: land on it, not beside it at the bottom.
+		clearArena();
+		refill();
+		server.runCommand(String.format("fill %d %d %d %d %d %d minecraft:stone",
+				base.getX() - 1, base.getY(), base.getZ() + 7, base.getX() + 1, base.getY() + 2, base.getZ() + 9));
+		ctx.getInput().lookAt(0f, 0f);
+		ctx.waitTicks(5);
+		doublePressAndHoldJump(ctx, 80);
+		ctx.getInput().lookAt(base.offset(0, 2, 7)); // top face is hit just past the near edge (z = 7)
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.GROUND_SLAM);
+		ctx.waitFor(mc -> mc.player.onGround(), 60);
+		ctx.waitTicks(5);
+		Vec3 onLedge = server.computeOnServer(s -> player(s).position());
+		check(Math.abs(onLedge.y - (base.getY() + 3)) < 0.1 && onLedge.z > base.getZ() + 6.7,
+				"a slam aimed at a platform's edge should land on top of it, landed at " + onLedge);
+		check(server.computeOnServer(s -> player(s).getHealth()) >= health, "a ledge slam must not cause fall damage");
+
+		// 9) Aimed at the side of a wall: land at its foot in front of it (where the outline says).
+		clearArena();
+		refill();
+		server.runCommand(String.format("fill %d %d %d %d %d %d minecraft:stone",
+				base.getX() - 2, base.getY(), base.getZ() + 8, base.getX() + 2, base.getY() + 4, base.getZ() + 8));
+		ctx.getInput().lookAt(0f, 0f);
+		ctx.waitTicks(5);
+		doublePressAndHoldJump(ctx, 80);
+		ctx.getInput().lookAt(base.offset(0, 2, 8)); // passes over the wall's top, hits its near face
+		ctx.waitTicks(3);
+		Vec3 wallPlan = ctx.computeOnClient(mc -> ClientLevitation.planSlam(mc.player).landing());
+		ctx.getInput().pressKey(ModKeyMappings.GROUND_SLAM);
+		ctx.waitFor(mc -> mc.player.onGround(), 60);
+		ctx.waitTicks(5);
+		Vec3 atWall = server.computeOnServer(s -> player(s).position());
+		check(Math.abs(atWall.y - base.getY()) < 0.1 && atWall.z > base.getZ() + 6.5 && atWall.z < base.getZ() + 8,
+				"a slam aimed at a wall's face should land at its foot in front of it, landed at " + atWall);
+		check(wallPlan != null && Math.hypot(wallPlan.x - atWall.x, wallPlan.z - atWall.z) < 0.6 && Math.abs(wallPlan.y - atWall.y) < 0.1,
+				"the outline (" + wallPlan + ") should show where the slam lands (" + atWall + ")");
+
+		// 10) Aimed at the front face of a 1-block step: land on top of the step, not at its foot.
+		clearArena();
+		refill();
+		server.runCommand(String.format("fill %d %d %d %d %d %d minecraft:stone",
+				base.getX() - 2, base.getY(), base.getZ() + 8, base.getX() + 2, base.getY(), base.getZ() + 10));
+		ctx.getInput().lookAt(0f, 0f);
+		ctx.waitTicks(5);
+		doublePressAndHoldJump(ctx, 80);
+		Vec3 stepFace = new Vec3(base.getX() + 0.5, base.getY() + 0.5, base.getZ() + 7.99);
+		ctx.runOnClient(mc -> mc.player.lookAt(EntityAnchorArgument.Anchor.EYES, stepFace));
+		ctx.waitTicks(3);
+		Vec3 stepPlan = ctx.computeOnClient(mc -> ClientLevitation.planSlam(mc.player).landing());
+		ctx.getInput().pressKey(ModKeyMappings.GROUND_SLAM);
+		ctx.waitFor(mc -> mc.player.onGround(), 60);
+		ctx.waitTicks(5);
+		Vec3 onStep = server.computeOnServer(s -> player(s).position());
+		check(Math.abs(onStep.y - (base.getY() + 1)) < 0.1 && onStep.z > base.getZ() + 7.7 && onStep.z < base.getZ() + 9.5,
+				"a slam aimed at a low step's front should land on top of it, landed at " + onStep);
+		check(stepPlan != null && stepPlan.distanceTo(onStep) < 0.6, "the outline (" + stepPlan + ") should show where the slam lands (" + onStep + ")");
+		clearArena();
 
 		server.runCommand("effect give @a minecraft:resistance infinite 255 true");
 	}

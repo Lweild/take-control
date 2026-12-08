@@ -112,8 +112,8 @@ public final class PowerConfig {
 	/** How long you can hover before you start drifting down (10 s). */
 	public static int LEVITATE_HOVER_TICKS = 200;
 	/** Vertical speed targets, eased toward like the vanilla Levitation effect. */
-	public static final double LEVITATE_RISE_SPEED = 0.3;
-	public static double LEVITATE_DESCEND_SPEED = -0.15;
+	public static final double LEVITATE_RISE_SPEED = 0.5;
+	public static double LEVITATE_DESCEND_SPEED = -0.3;
 	public static final double LEVITATE_EASING = 0.2;
 	/** Stronger easing while hovering so you stop where you released jump instead of overshooting. */
 	public static final double LEVITATE_HOVER_EASING = 0.5;
@@ -122,4 +122,14 @@ public final class PowerConfig {
 	public static final float LEVITATE_AIR_SPEED_SPRINT = 0.042f;
 	/** Max ticks between two jump presses to count as a double press. */
 	public static final int DOUBLE_JUMP_WINDOW = 7;
+
+	// ---- Ground Slam (dive down from levitation) --------------------------------
+	public static final float SLAM_COST = 20f;
+	/** Dive speed, blocks per tick (toward the aimed ground, then straight down). */
+	public static final double SLAM_SPEED = -2.0;
+	/** The slam dives at the ground under the crosshair if it's within this many blocks. */
+	public static final double SLAM_AIM_RANGE = 48.0;
+	/** Damage is one Charge round's blast (see GroundSlamAbility.centerDamage), over this radius. */
+	public static final double SLAM_RADIUS = 4.0;
+	public static final double SLAM_KNOCKBACK = 1.0;
 }

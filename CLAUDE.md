@@ -63,8 +63,9 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
 - The server sends one `PowerSync` (ammo, energy, overheated, held count) only when values change.
 - **Evade:** server sets player velocity each tick with `hurtMarked = true` (sends it to the client) until 10 blocks are covered.
   With Sneak held (the client sends the flag in the `Evade` packet) it is a parry instead: `PowerState.parryTicks` window,
-  hits cancelled via Fabric `ServerLivingEntityEvents.ALLOW_DAMAGE`, projectiles bounced via vanilla's `Entity.deflection`
-  hook (`EntityDeflectionMixin`). Half the cost up front, the other half once on the first block (`parryLanded`).
+  hits cancelled via Fabric `ServerLivingEntityEvents.ALLOW_DAMAGE` and dealt back to the attacker as thorns damage
+  (thorns passes a parry, so two parrying players can't loop), projectiles bounced via vanilla's `Entity.deflection`
+  hook (`EntityDeflectionMixin`) and made the parrier's (`ProjectileDeflectMixin`: vanilla resets the owner after deflecting). Half the cost up front, the other half once on the first block (`parryLanded`).
 - **Shield:** durability lives only in the client-synced `ModAttachments.SHIELD` attachment (`ShieldAbility.Charge`:
   left + the max it was raised with; absent = down), so the server checks, every client's bubble and the owner's HUD
   read one value (`ShieldAbility.durability` / `fraction`, both sides).
@@ -80,6 +81,13 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
 - **Levitate:** the phase machine (NONE→RISING→HOVER→DESCEND) runs client-side in `ClientLevitation`, which
   applies the physics; the server mirrors the phase only to cancel fall damage and the anti-fly kick
   (`ServerGamePacketListenerImplAccessor`). Gravity is zeroed through `LevitationHooks` + `LivingEntityGravityMixin`.
+  Ground Slam is a fifth phase, SLAM (key `C`, any active phase): the client plans the dive with `ClientLevitation.planSlam` (crosshair target; the dive simulated tick by tick with
+  `Entity.collideBoundingBox`, which resolves Y before X/Z like the real move, then a whole-body drop) and replays that
+  exact path; the same plan draws the landing ring gizmo while levitating, so the ring is the real landing. The server checks unlock/shield/energy
+  when the phase arrives (`GroundSlamAbility.start`) and resolves the blast on landing, from either the client's NONE
+  packet or its own `onGround` check, whichever comes first (`GroundSlamAbility.finish`: no blast unless really landed).
+  Fall damage while levitating, or 10 ticks after, is cancelled in `ALLOW_DAMAGE` (`LevitateAbility.allowDamage`), since a
+  fast dive's move packets can land before the once-a-tick fall-distance reset.
 - **Weapon:** left-click is a trigger (`ClientWeaponController` → `Trigger` packet → `item/WeaponFiring` on the server);
   right-click is aim (the item's `use`). `client/mixin/MinecraftAttackMixin` grabs attack clicks at the head of
   `handleKeybinds` (vanilla discards them while an item is in use) and blocks mining/melee; while Launch objects

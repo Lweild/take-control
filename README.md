@@ -21,9 +21,10 @@ prompts always show your real key.
 | Add to Launch | Right-click (while holding) | Pick up another outlined projectile / weakened mob / block, up to 3 objects (needs Launch Mastery); Sneak + right-click takes one from the inventory instead. (Right-click only does this while you're holding something; otherwise it aims as normal) |
 | Cancel Launch | `V` | World blocks fly back and are placed where they came from (or just above, if that spot is now taken). Inventory blocks fly back into your inventory. Arrows drop as an arrow item (if they could have been picked up); other projectiles vanish. Bodies vanish: the mob is already dead. Energy is refunded |
 | Seize | `G` | Take control of the weakened enemy under the crosshair (a `[G] Seize …` prompt appears when it's possible) |
-| Evade | `Left Alt` | Dash 4 / 7 / 10 blocks (Evade skill level), 2.5 blocks a tick (10 blocks in a fifth of a second), toward the held movement keys, or forward if none (walls stop it early). Works on the ground, mid-air, while levitating and while holding Launch objects. **Sneak + Evade parries instead** (needs Defensive Mastery): no dash, and for 0.4 s every hit from a mob or player is blocked (melee attackers get knocked back) and projectiles fly back the way they came. A parry costs half an Evade, plus the other half only if it actually blocks something. Same cooldown as a dash |
+| Evade | `Left Alt` | Dash 4 / 7 / 10 blocks (Evade skill level), 2.5 blocks a tick (10 blocks in a fifth of a second), toward the held movement keys, or forward if none (walls stop it early). Works on the ground, mid-air, while levitating and while holding Launch objects. **Sneak + Evade parries instead** (needs Defensive Mastery): no dash, and for 0.4 s every hit from a mob or player is blocked and **dealt back to the attacker** (melee attackers also get knocked back) and projectiles fly back the way they came. A parry costs half an Evade, plus the other half only if it actually blocks something. Same cooldown as a dash |
 | Shield | `H` | Raise a bubble that absorbs **all** damage from every direction (only `/kill` and the void get through) until its durability (25 / 35 / 45 by Shield skill level) runs out. A hit bigger than what's left breaks it, but none of that hit reaches you. Press again to lower it: you get back the share of the 30 energy that the durability left is worth (e.g. half left = 15 back); a broken shield refunds nothing. It's a purely defensive stance: while it's up you **can't use items** (eat, drink, aim or fire the weapon, place blocks, throw things...), **Launch, Seize or melee**, but you can still move, mine, open doors and chests, levitate and evade. Launch objects you were already holding stay up and can be thrown once the shield drops (or put back with Cancel Launch) |
-| Levitate | Double-press `Space` | (Needs Defensive Mastery.) In mid-air, press jump a second time and **keep holding** to rise (up to 10 blocks). Release to hover at that height (up to 10 s). Press jump while hovering to come down early. Afterwards you drift down slowly; **press Space while descending** to switch between the slow drift and a normal-speed fall. No fall damage either way. Free; you must land before using it again |
+| Levitate | Double-press `Space` | (Needs Defensive Mastery.) In mid-air, press jump a second time and **keep holding** to rise (up to 10 blocks, 10 blocks/s). Release to hover at that height (up to 10 s). Press jump while hovering to come down early. Afterwards you drift down (6 blocks/s); **press Space while descending** to switch between the slow drift and a normal-speed fall. No fall damage either way. Free; you must land before using it again |
+| Ground Slam | `C` | (Needs Defensive Mastery.) While levitating (rising, hovering or descending), dive at what's under the crosshair: an enemy, the ground or water, or the top of a low step (aim at a taller wall or hillside and you land at its foot; aim further than 48 blocks and you dive 48 blocks along your aim, then drop; aim at the sky and you go straight down). While levitating, an **orange ring shows where a slam would land** and how far its blast reaches; if terrain is in the way, the dive stops there and drops, and the ring shows that spot. Getting caught on vines or ladders ends the dive with no blast. Landing hits every enemy within 4 blocks for the same damage as one Charge round's blast (24 at the centre, a quarter at the edge; Weapon Damage and Weapon Mastery raise it like they raise Charge), and knocks them away. Costs 20 energy; no fall damage. Seized allies are spared |
 | Skill Tree | `K` | Open the skill tree to spend ability points (see below). `K` or `Esc` closes it |
 | Recall Service Weapon | `B` | If your weapon isn't in your inventory (left in a chest, lost, dropped somewhere), a new one appears in your hand (or inventory) in its last form, and the lost one dissolves wherever it is. Does nothing if you already have it |
 
@@ -90,7 +91,7 @@ fully maxed tree.** The tree is saved with the player and kept on death.
 | | 2 | Light Step | Evade and parry cost 10 / 20 / 30% less energy; each one gives back 3 / 6 / 10% of your max ammo (it doesn't end an overheat) |
 | | 3 | Stasis Field | Projectiles flying at you slow down by 20 / 40 / 60% within 8 blocks. Arrows keep their full damage |
 | | 4 | Shield | Unlocks the Shield: 25 / 35 / 45 durability |
-| | 5 | Defensive Mastery | Unlocks Levitate and Parry |
+| | 5 | Defensive Mastery | Unlocks Levitate (with Ground Slam) and Parry |
 | Weapon | 1 | Arsenal | Level 1 unlocks Shatter, level 2 Spin, level 3 Pierce and Charge |
 | | 2 | Extended Magazine | +20 / 40 / 60% max ammo |
 | | 3 | Firepower | +25 / 50 / 75% weapon damage: every form, Charge's blast included; headshots multiply on top |
@@ -235,7 +236,6 @@ Code defaults live in `power/PowerConfig.java` and `power/WeaponForm.java`.
 - [ ] **Weapon mods**: per-form upgrades (damage, spread, ammo cost...). See `WeaponForm`.
 - [ ] **Personal mods**: equippable perks for the player (more health, energy, faster regen, ability tweaks).
 - [ ] **More ways to earn points**: points come from trading XP (Buy point) and `/jessemod skills points`; advancements or rare drops could add more.
-- [ ] **Ground slam**: slam down from levitation. See `LevitateAbility`.
 
 ## Development
 
@@ -255,7 +255,7 @@ Requires JDK 25 (`~/.jdks/temurin-25.0.5.1` works).
 | `item` | `ServiceWeaponItem` (form switching, shot counts), `WeaponFiring` (firing for every form) |
 | `skill` | `SkillNode` / `SkillBranch` (the tree), `SkillData` (a player's levels + points), `SkillTree` (every number, per-player queries), `SkillManager` (spending, reset, attribute bonuses) |
 | `command` | `/jessemod skills` |
-| `ability` | `LaunchAbility`, `SeizeAbility`, `EvadeAbility`, `LevitateAbility`, `ShieldAbility`, `ProjectileSlow` (server side) |
+| `ability` | `LaunchAbility`, `SeizeAbility`, `EvadeAbility`, `LevitateAbility`, `GroundSlamAbility`, `ShieldAbility`, `ProjectileSlow` (server side) |
 | `entity` | `LaunchedBlockEntity`, `ChargeRoundEntity`, `ai/SeizedGoals` |
 | `network` | Payloads: keybind intents client→server, power sync server→client |
 | `mixin` | Goal-selector access, seized-mob loyalty, levitation gravity/air control, anti-fly-kick, no item use under the shield |

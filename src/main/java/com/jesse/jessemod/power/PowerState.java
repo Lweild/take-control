@@ -16,6 +16,8 @@ public final class PowerState {
 	/** Mirrors the client's levitation phase (the client runs the state machine). */
 	public LevitationPhase levitation = LevitationPhase.NONE;
 	public int groundedTicks;
+	/** {@code tickCount} when levitation last ended: fall damage stays off for a moment after. */
+	public int levitationEndTick = -1000;
 
 	/** Left mouse button (trigger) state, sent by the client. */
 	public boolean triggerHeld;

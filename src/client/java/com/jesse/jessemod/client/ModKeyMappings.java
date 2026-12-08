@@ -28,6 +28,8 @@ public final class ModKeyMappings {
 	/** Bring the soulbound weapon back if it isn't in your inventory. */
 	public static final KeyMapping RECALL = register("recall_weapon", GLFW.GLFW_KEY_B);
 	// Firing is left-click and aiming is right-click (with the weapon in the main hand).
+	/** While levitating: dive straight down and hit everything around the landing spot. */
+	public static final KeyMapping GROUND_SLAM = register("ground_slam", GLFW.GLFW_KEY_C);
 	// Levitate has no key of its own: double-press Jump in mid-air.
 
 	private static KeyMapping register(String name, int defaultKey) {

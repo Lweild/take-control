@@ -208,7 +208,7 @@
 	"skill.jessemod.shield": "Shield",
 	"skill.jessemod.shield.desc": "Unlocks the Shield: %s durability",
 	"skill.jessemod.defensive_mastery": "Defensive Mastery",
-	"skill.jessemod.defensive_mastery.desc.1": "Unlocks Levitate (press Jump twice in mid-air)",
+	"skill.jessemod.defensive_mastery.desc.1": "Unlocks Levitate (press Jump twice in mid-air) and Ground Slam",
 	"skill.jessemod.defensive_mastery.desc.2": "Unlocks Parry (Sneak + Evade)",
 	"skill.jessemod.weapon_forms": "Arsenal",
 	"skill.jessemod.weapon_forms.desc.1": "Unlocks the Shatter form",
@@ -241,6 +241,7 @@
 	"skill.jessemod.launch_mastery.desc.2": "Pick up weakened mobs (at %s%% health or less) as Launch objects",
 
 	"key.jessemod.recall_weapon": "Recall Service Weapon",
+	"key.jessemod.ground_slam": "Ground Slam",
 	"item.jessemod.service_weapon.bound": "Soulbound to %s",
 	"item.jessemod.service_weapon.unbound": "Soulbound: binds to the first player who holds it",
 	"message.jessemod.weapon_bound": "The Service Weapon is now bound to you",

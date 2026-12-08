@@ -19,6 +19,8 @@ import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.ProjectileDeflection;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -102,7 +104,9 @@ public final class EvadeAbility {
 
 	/**
 	 * Fabric's ALLOW_DAMAGE: while parrying, cancel any hit that has a mob or player behind it
-	 * (melee, magic, explosions they caused). Environmental damage (fall, fire, void...) still lands.
+	 * (melee, magic, explosions they caused) and deal its damage back to that attacker.
+	 * Environmental damage (fall, fire, void...) still lands. Projectiles mostly never get here:
+	 * {@link #parryProjectile} sends them back, and vanilla makes the parrying player their owner.
 	 */
 	public static boolean allowDamage(LivingEntity entity, DamageSource source, float amount) {
 		if (!(entity instanceof ServerPlayer player) || !isParrying(player)) return true;
@@ -127,17 +131,32 @@ public final class EvadeAbility {
 			hitter.setDeltaMovement(hitter.getDeltaMovement().add(away.normalize().scale(1.2)).add(0, 0.35, 0));
 			hitter.hurtMarked = true;
 		}
+		// The blocked hit goes back to whoever dealt it, as thorns damage: this method lets thorns
+		// through, so two players parrying each other can't bounce a hit back and forth forever.
+		if (attacker.isAlive()) {
+			attacker.hurtServer(player.level(), player.damageSources().thorns(player), amount);
+		}
 		parryLanded(player);
 		return false;
 	}
 
 	/** Deflection for a projectile hitting a parrying player: straight back at full speed. */
 	public static ProjectileDeflection parryProjectile(ServerPlayer player) {
-		return (projectile, deflector, random) -> {
+		return new ParryDeflection(player);
+	}
+
+	/**
+	 * Sends the projectile straight back. Vanilla restores its old owner right after deflecting,
+	 * so {@code ProjectileDeflectMixin} then makes {@link #player} the owner: the returned shot
+	 * is the parrying player's, hurting (and crediting kills against) whoever it hits.
+	 */
+	public record ParryDeflection(ServerPlayer player) implements ProjectileDeflection {
+		@Override
+		public void deflect(Projectile projectile, Entity deflector, RandomSource random) {
 			projectile.setDeltaMovement(projectile.getDeltaMovement().scale(-1.0));
 			projectile.hurtMarked = true;
 			parryLanded(player);
-		};
+		}
 	}
 
 	/**
