@@ -1,11 +1,13 @@
 package com.jesse.jessemod.network;
 
 import com.jesse.jessemod.JesseMod;
+import com.jesse.jessemod.power.WeaponForm;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
 
@@ -216,6 +218,24 @@ public final class ModPayloads {
 
 		@Override
 		public Type<ConfigSync> type() {
+			return TYPE;
+		}
+	}
+
+	/**
+	 * Server -> client: a hitscan shot, for the client to draw (one per shot instead of a particle
+	 * packet per trail point). {@code ends} has one entry per pellet; see {@code WeaponFiring.shotLook}.
+	 */
+	public record Shot(WeaponForm form, Vec3 muzzle, List<Vec3> ends) implements CustomPacketPayload {
+		public static final Type<Shot> TYPE = payloadType("shot");
+		public static final StreamCodec<RegistryFriendlyByteBuf, Shot> CODEC = StreamCodec.composite(
+				WeaponForm.STREAM_CODEC, Shot::form,
+				Vec3.STREAM_CODEC, Shot::muzzle,
+				Vec3.STREAM_CODEC.apply(ByteBufCodecs.list(64)), Shot::ends,
+				Shot::new);
+
+		@Override
+		public Type<Shot> type() {
 			return TYPE;
 		}
 	}

@@ -79,6 +79,8 @@ public final class ClientAbilityController {
 
 	/** Outline colour for an entity, or -1 for no glow. A Launch target wins over the seized colour. */
 	public static int glowColor(Entity entity) {
+		// Called for every entity, every frame (two mixins): only mobs can glow, so skip the rest early.
+		if (!(entity instanceof LivingEntity)) return -1;
 		if (isGlowTarget(entity)) return LAUNCH_TARGET_GLOW;
 		if (SeizeAbility.getSeizer(entity) != null) return PowerConfig.SEIZED_GLOW_COLOR;
 		return -1;
@@ -160,17 +162,19 @@ public final class ClientAbilityController {
 						PowerConfig.LAUNCH_MULTI_TARGET_CONE_DEG, held)
 				: List.of();
 
+		// No prompt for a power you don't have or can't use; skip the search (a cone + raycasts) too.
 		LivingEntity candidate = null;
-		if (mc.crosshairPickEntity instanceof LivingEntity picked && SeizeAbility.isSeizableType(picked)) {
-			candidate = picked;
-		} else {
-			LivingEntity aimed = Targeting.findTarget(player, PowerConfig.SEIZE_RANGE, 6.0);
-			if (aimed != null && SeizeAbility.isSeizableType(aimed)) candidate = aimed;
+		if (!shielded && Unlocks.has(player, Unlock.SEIZE)) {
+			if (mc.crosshairPickEntity instanceof LivingEntity picked && SeizeAbility.isSeizableType(picked)) {
+				candidate = picked;
+			} else {
+				LivingEntity aimed = Targeting.findTarget(player, PowerConfig.SEIZE_RANGE, 6.0);
+				if (aimed != null && SeizeAbility.isSeizableType(aimed)) candidate = aimed;
+			}
+			if (candidate != null && candidate.distanceTo(player) > PowerConfig.SEIZE_RANGE) candidate = null;
 		}
-		if (candidate != null && candidate.distanceTo(player) > PowerConfig.SEIZE_RANGE) candidate = null;
-		boolean seizeLocked = !Unlocks.has(player, Unlock.SEIZE); // no prompt for a power you don't have
-		seizeCandidate = shielded || seizeLocked ? null : candidate;
-		seizeReady = !shielded && !seizeLocked && candidate instanceof Mob seizable && SeizeAbility.isWeakEnough(player, seizable);
+		seizeCandidate = candidate;
+		seizeReady = candidate instanceof Mob seizable && SeizeAbility.isWeakEnough(player, seizable);
 	}
 
 	/**
@@ -199,16 +203,16 @@ public final class ClientAbilityController {
 		int r = PowerConfig.LAUNCH_SEARCH_RADIUS;
 		BlockPos best = null;
 		double bestDist = Double.MAX_VALUE;
+		double rangeSqr = PowerConfig.LAUNCH_GRAB_RANGE * PowerConfig.LAUNCH_GRAB_RANGE;
 		for (BlockPos p : BlockPos.betweenClosed(searchCenter.offset(-r, -r, -r), searchCenter.offset(r, r, r))) {
 			if (p.equals(underFeet)) continue;
-			if (!LaunchAbility.isLaunchable(level, p, level.getBlockState(p)) || !LaunchAbility.isExposed(level, p)) continue;
+			// Cheap distance checks first: the block-state tests read up to 7 block states each.
 			Vec3 pc = Vec3.atCenterOf(p);
-			if (pc.distanceTo(eye) > PowerConfig.LAUNCH_GRAB_RANGE) continue;
 			double d = pc.distanceToSqr(center);
-			if (d < bestDist) {
-				bestDist = d;
-				best = p.immutable();
-			}
+			if (d >= bestDist || pc.distanceToSqr(eye) > rangeSqr) continue;
+			if (!LaunchAbility.isLaunchable(level, p, level.getBlockState(p)) || !LaunchAbility.isExposed(level, p)) continue;
+			bestDist = d;
+			best = p.immutable();
 		}
 		return best;
 	}

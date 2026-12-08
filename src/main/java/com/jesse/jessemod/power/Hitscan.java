@@ -4,7 +4,6 @@ import com.jesse.jessemod.ability.SeizeAbility;
 import com.jesse.jessemod.entity.ChargeRoundEntity;
 import com.jesse.jessemod.entity.LaunchedBlockEntity;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
@@ -139,14 +138,11 @@ public final class Hitscan {
 		return player.getEyePosition().add(look.scale(0.6)).add(right.scale(0.28)).add(0, -0.18, 0);
 	}
 
-	public static void trail(ServerLevel level, ParticleOptions particle, Vec3 from, Vec3 to, double step) {
-		Vec3 delta = to.subtract(from);
-		double len = delta.length();
-		if (len < 1.0E-3) return;
-		Vec3 unit = delta.scale(1.0 / len);
-		for (double d = 0.4; d < len; d += step) {
-			Vec3 p = from.add(unit.scale(d));
-			level.sendParticles(particle, p.x, p.y, p.z, 1, 0, 0, 0, 0);
-		}
+	/** Squared distance from {@code p} to the segment {@code a}-{@code b}. */
+	public static double distanceSqrToSegment(Vec3 p, Vec3 a, Vec3 b) {
+		Vec3 ab = b.subtract(a);
+		double lenSqr = ab.lengthSqr();
+		double t = lenSqr < 1.0E-9 ? 0.0 : Mth.clamp(p.subtract(a).dot(ab) / lenSqr, 0.0, 1.0);
+		return p.distanceToSqr(a.add(ab.scale(t)));
 	}
 }
