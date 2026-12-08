@@ -54,9 +54,9 @@ Press **`K`** to open it. Four branches surround the centre, clockwise from the 
 ```
         5
         |
-        4
-        |
-   2 -- 1 -- 3
+   2    4    3
+   |    |    |
+   +--- 1 ---+
         |
      centre
 ```

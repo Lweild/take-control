@@ -4,14 +4,14 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.StringRepresentable;
 
 /**
- * Every node of the skill tree. Each branch has the same shape around the centre (node 0, always
- * unlocked):
+ * Every node of the skill tree. Each branch has the same plus shape around the centre (node 0,
+ * always unlocked); 2 and 3 sit beside 4 but hang off 1:
  * <pre>
  *         5
  *         |
- *         4
- *         |
- *    2 -- 1 -- 3
+ *    2    4    3
+ *    |    |    |
+ *    +--- 1 ---+
  *         |
  *         0
  * </pre>
