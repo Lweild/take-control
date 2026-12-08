@@ -40,13 +40,20 @@ import java.util.Map;
  * laid out in fixed "tree units" and scaled down to fit small windows.
  */
 public class SkillTreeScreen extends Screen {
-	/** Distance between neighbouring nodes, in tree units (pixels at scale 1). */
-	private static final int UNIT = 28;
+	/** Distance between neighbouring nodes of a branch, centre to centre, in tree units (pixels at scale 1). */
+	private static final int UNIT = 40;
+	/**
+	 * From the centre out to node 1, in tree units. Must stay longer than {@link #UNIT}: the elbow links
+	 * of neighbouring branches would cross otherwise.
+	 */
+	private static final int STEM = 64;
 	private static final int NODE = 22;
 	private static final int HALF = NODE / 2;
 	private static final int LINE_WIDTH = 2;
+	/** How far node 5 is from the centre, in tree units. */
+	private static final int REACH = STEM + 2 * UNIT;
 	/** Half the tree's height in tree units, labels included (for fitting it on screen). */
-	private static final int TREE_HALF_HEIGHT = 4 * UNIT + HALF + 20;
+	private static final int TREE_HALF_HEIGHT = REACH + HALF + 20;
 	/** Gap between node 5 and its branch name. */
 	private static final int LABEL_GAP = 5;
 	private static final int HEADER = 34;
@@ -113,31 +120,31 @@ public class SkillTreeScreen extends Screen {
 	}
 
 	/**
-	 * A point of a branch in tree units: {@code along} units out from the centre, {@code side}
-	 * units across (positive = a quarter turn clockwise from the branch's direction).
+	 * A point of a branch in tree units: {@code along} out from the centre, {@code side} across
+	 * (positive = a quarter turn clockwise from the branch's direction).
 	 */
 	private static int[] point(SkillBranch branch, int along, int side) {
 		int[] d = direction(branch);
 		int px = -d[1];
 		int py = d[0]; // d turned a quarter clockwise
-		return new int[] {(d[0] * along + px * side) * UNIT, (d[1] * along + py * side) * UNIT};
+		return new int[] {d[0] * along + px * side, d[1] * along + py * side};
 	}
 
 	/**
-	 * Each branch is a plus around node 4: node 1 at 2 units out, node 4 at 3 with nodes 2 and 3
-	 * one unit to either side of it (clockwise side = 3), node 5 at 4. Node 1 stays 2 units out so
-	 * the side nodes and their links stay clear of the neighbouring branches.
+	 * Each branch is a plus around node 4: node 1 at {@link #STEM} out, node 4 one {@link #UNIT}
+	 * further with nodes 2 and 3 one unit to either side of it (clockwise side = 3), node 5 one more
+	 * unit out.
 	 */
 	private static int along(SkillNode node) {
 		return switch (node.index) {
-			case 1 -> 2;
-			case 5 -> 4;
-			default -> 3;
+			case 1 -> STEM;
+			case 5 -> REACH;
+			default -> STEM + UNIT;
 		};
 	}
 
 	private static int side(SkillNode node) {
-		return node.index == 2 ? -1 : node.index == 3 ? 1 : 0;
+		return node.index == 2 ? -UNIT : node.index == 3 ? UNIT : 0;
 	}
 
 	/** A node's centre in tree units. */
@@ -153,7 +160,7 @@ public class SkillTreeScreen extends Screen {
 		centerY = (top + bottom) / 2;
 		// The side branches' names sit past their outermost node, so they set the tree's width.
 		int labelWidth = Math.max(font.width(SkillBranch.DEFENSIVE.displayName()), font.width(SkillBranch.OFFENSIVE.displayName()));
-		int treeHalfWidth = 4 * UNIT + HALF + LABEL_GAP + labelWidth + 4;
+		int treeHalfWidth = REACH + HALF + LABEL_GAP + labelWidth + 4;
 		scale = Math.min(1f, Math.min((bottom - top) / (2f * TREE_HALF_HEIGHT), (width - 16) / (2f * treeHalfWidth)));
 
 		int buttonY = height - FOOTER + 6;
