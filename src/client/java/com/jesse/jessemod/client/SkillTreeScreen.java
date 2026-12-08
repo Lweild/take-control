@@ -32,7 +32,8 @@ import java.util.Map;
 /**
  * The skill tree (Skill Tree key, K by default). Four branches around an always-unlocked centre,
  * clockwise from the top: Core, Defensive, Weapon, Offensive. Each branch has the same shape
- * (see {@link SkillNode}): node 1 next to the centre, 2 and 3 to its sides, then 4 and 5 outward.
+ * (see {@link SkillNode}), a plus: node 1 nearest the centre, then node 4 with 2 and 3 on either side
+ * of it, and node 5 outermost.
  * <p>
  * Clicking a node that can be upgraded asks the server to spend a point; the screen just draws
  * the synced {@link SkillData}, so it updates itself when the server answers. The whole tree is
@@ -40,13 +41,14 @@ import java.util.Map;
  */
 public class SkillTreeScreen extends Screen {
 	/** Distance between neighbouring nodes, in tree units (pixels at scale 1). */
-	private static final int UNIT = 26;
+	private static final int UNIT = 28;
 	private static final int NODE = 22;
 	private static final int HALF = NODE / 2;
 	private static final int LINE_WIDTH = 2;
-	/** Half the tree's size in tree units, labels included (for fitting it on screen). */
+	/** Half the tree's height in tree units, labels included (for fitting it on screen). */
 	private static final int TREE_HALF_HEIGHT = 4 * UNIT + HALF + 20;
-	private static final int TREE_HALF_WIDTH = 4 * UNIT + HALF + 40;
+	/** Gap between node 5 and its branch name. */
+	private static final int LABEL_GAP = 5;
 	private static final int HEADER = 34;
 	private static final int FOOTER = 32;
 	/** Ticks the Reset button waits for its confirming second click. */
@@ -111,21 +113,36 @@ public class SkillTreeScreen extends Screen {
 	}
 
 	/**
-	 * A node's centre in tree units. Along the branch: node 1 at 2, node 4 at 3, node 5 at 4;
-	 * nodes 2 and 3 sit one unit to either side of node 1 (clockwise side = 3), which keeps them
-	 * clear of the neighbouring branch's side nodes.
+	 * A point of a branch in tree units: {@code along} units out from the centre, {@code side}
+	 * units across (positive = a quarter turn clockwise from the branch's direction).
 	 */
-	private static int[] position(SkillNode node) {
-		int[] d = direction(node.branch);
+	private static int[] point(SkillBranch branch, int along, int side) {
+		int[] d = direction(branch);
 		int px = -d[1];
 		int py = d[0]; // d turned a quarter clockwise
-		int along = switch (node.index) {
-			case 1, 2, 3 -> 2;
-			case 4 -> 3;
-			default -> 4;
-		};
-		int side = node.index == 2 ? -1 : node.index == 3 ? 1 : 0;
 		return new int[] {(d[0] * along + px * side) * UNIT, (d[1] * along + py * side) * UNIT};
+	}
+
+	/**
+	 * Each branch is a plus around node 4: node 1 at 2 units out, node 4 at 3 with nodes 2 and 3
+	 * one unit to either side of it (clockwise side = 3), node 5 at 4. Node 1 stays 2 units out so
+	 * the side nodes and their links stay clear of the neighbouring branches.
+	 */
+	private static int along(SkillNode node) {
+		return switch (node.index) {
+			case 1 -> 2;
+			case 5 -> 4;
+			default -> 3;
+		};
+	}
+
+	private static int side(SkillNode node) {
+		return node.index == 2 ? -1 : node.index == 3 ? 1 : 0;
+	}
+
+	/** A node's centre in tree units. */
+	private static int[] position(SkillNode node) {
+		return point(node.branch, along(node), side(node));
 	}
 
 	@Override
@@ -134,7 +151,10 @@ public class SkillTreeScreen extends Screen {
 		int bottom = height - FOOTER;
 		centerX = width / 2;
 		centerY = (top + bottom) / 2;
-		scale = Math.min(1f, Math.min((bottom - top) / (2f * TREE_HALF_HEIGHT), (width - 16) / (2f * TREE_HALF_WIDTH)));
+		// The side branches' names sit past their outermost node, so they set the tree's width.
+		int labelWidth = Math.max(font.width(SkillBranch.DEFENSIVE.displayName()), font.width(SkillBranch.OFFENSIVE.displayName()));
+		int treeHalfWidth = 4 * UNIT + HALF + LABEL_GAP + labelWidth + 4;
+		scale = Math.min(1f, Math.min((bottom - top) / (2f * TREE_HALF_HEIGHT), (width - 16) / (2f * treeHalfWidth)));
 
 		int buttonY = height - FOOTER + 6;
 		resetButton = addRenderableWidget(Button.builder(Component.translatable("screen.jessemod.skill_tree.reset"), b -> onReset())
@@ -268,12 +288,31 @@ public class SkillTreeScreen extends Screen {
 		}
 	}
 
-	/** The line from a node's parent (or the centre) out to it: lit once the parent is maxed. */
+	/**
+	 * The line from a node's parent (or the centre) out to it: lit once the parent is maxed.
+	 * Nodes 2 and 3 sit beside node 4 but hang off node 1, so their links leave node 1 sideways
+	 * and turn outward, an elbow around node 4.
+	 */
 	private static void drawLink(GuiGraphicsExtractor g, SkillData data, SkillNode node) {
 		int[] to = position(node);
-		int[] from = node.parent() == null ? new int[] {0, 0} : position(node.parent());
 		int color = data.prerequisitesMet(node) ? node.branch.color : COLOR_LINE_LOCKED;
-		// Every link is horizontal or vertical, so a fill is enough.
+		SkillNode parent = node.parent();
+		if (parent == null) {
+			drawSegment(g, new int[] {0, 0}, to, color);
+			return;
+		}
+		int[] from = position(parent);
+		if (side(node) != 0 && along(node) != along(parent)) {
+			int[] corner = point(node.branch, along(parent), side(node));
+			drawSegment(g, from, corner, color);
+			drawSegment(g, corner, to, color);
+		} else {
+			drawSegment(g, from, to, color);
+		}
+	}
+
+	/** A horizontal or vertical line (so a fill is enough), overlapping at the ends so elbows join. */
+	private static void drawSegment(GuiGraphicsExtractor g, int[] from, int[] to, int color) {
 		int x0 = Math.min(from[0], to[0]) - LINE_WIDTH / 2;
 		int x1 = Math.max(from[0], to[0]) + (LINE_WIDTH + 1) / 2;
 		int y0 = Math.min(from[1], to[1]) - LINE_WIDTH / 2;
@@ -332,20 +371,22 @@ public class SkillTreeScreen extends Screen {
 		}
 	}
 
-	/** Branch name just past its outermost node (above it for the side branches, so it stays on screen). */
+	/**
+	 * Branch name just past its outermost node, outward: above Core, below Weapon (under the pips),
+	 * and beside the side branches, where above node 5 would run into nodes 2 and 3.
+	 */
 	private void drawBranchLabel(GuiGraphicsExtractor g, SkillBranch branch) {
 		int[] d = direction(branch);
 		int[] outer = position(SkillNode.get(branch, 5));
 		Component name = branch.displayName();
-		int y;
 		if (d[1] < 0) {
-			y = outer[1] - HALF - 4 - font.lineHeight;
+			g.centeredText(font, name, outer[0], outer[1] - HALF - 4 - font.lineHeight, branch.color);
 		} else if (d[1] > 0) {
-			y = outer[1] + HALF + 7;
+			g.centeredText(font, name, outer[0], outer[1] + HALF + 7, branch.color);
 		} else {
-			y = outer[1] - HALF - 3 - font.lineHeight;
+			int x = d[0] > 0 ? outer[0] + HALF + LABEL_GAP : outer[0] - HALF - LABEL_GAP - font.width(name);
+			g.text(font, name, x, outer[1] - font.lineHeight / 2, branch.color);
 		}
-		g.centeredText(font, name, outer[0], y, branch.color);
 	}
 
 	// ---- Tooltip ------------------------------------------------------------------
