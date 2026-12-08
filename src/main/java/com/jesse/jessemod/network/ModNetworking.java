@@ -7,6 +7,7 @@ import com.jesse.jessemod.ability.SeizeAbility;
 import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.item.ServiceWeaponItem;
 import com.jesse.jessemod.item.WeaponFiring;
+import com.jesse.jessemod.soulbound.Soulbound;
 import com.jesse.jessemod.config.JesseModConfig;
 import com.jesse.jessemod.skill.SkillManager;
 import com.jesse.jessemod.skill.SkillNode;
@@ -29,8 +30,10 @@ public final class ModNetworking {
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.Levitate.TYPE, ModPayloads.Levitate.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.Trigger.TYPE, ModPayloads.Trigger.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.Shield.TYPE, ModPayloads.Shield.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.Recall.TYPE, ModPayloads.Recall.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.SpendSkillPoint.TYPE, ModPayloads.SpendSkillPoint.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.ResetSkills.TYPE, ModPayloads.ResetSkills.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.BuySkillPoint.TYPE, ModPayloads.BuySkillPoint.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.PowerSync.TYPE, ModPayloads.PowerSync.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.ConfigSync.TYPE, ModPayloads.ConfigSync.CODEC);
 
@@ -57,6 +60,8 @@ public final class ModNetworking {
 				(payload, ctx) -> SeizeAbility.trySeize(ctx.player(), payload.entityId()));
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.Evade.TYPE,
 				(payload, ctx) -> EvadeAbility.tryEvade(ctx.player(), payload.dirX(), payload.dirZ(), payload.parry()));
+		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.Recall.TYPE,
+				(payload, ctx) -> Soulbound.recall(ctx.player()));
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.Shield.TYPE,
 				(payload, ctx) -> ShieldAbility.toggle(ctx.player()));
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.Levitate.TYPE,
@@ -65,6 +70,8 @@ public final class ModNetworking {
 			SkillNode[] nodes = SkillNode.values();
 			if (payload.node() >= 0 && payload.node() < nodes.length) SkillManager.tryUpgrade(ctx.player(), nodes[payload.node()]);
 		});
+		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.BuySkillPoint.TYPE,
+				(payload, ctx) -> SkillManager.buyPoint(ctx.player()));
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.ResetSkills.TYPE,
 				(payload, ctx) -> SkillManager.reset(ctx.player()));
 	}

@@ -141,6 +141,17 @@ public final class ModPayloads {
 		}
 	}
 
+	/** Recall key: bring the soulbound weapon back if it isn't in the inventory. */
+	public record Recall() implements CustomPacketPayload {
+		public static final Type<Recall> TYPE = payloadType("recall");
+		public static final StreamCodec<RegistryFriendlyByteBuf, Recall> CODEC = StreamCodec.unit(new Recall());
+
+		@Override
+		public Type<Recall> type() {
+			return TYPE;
+		}
+	}
+
 	/** Shield key: raise the shield, or lower it if it's up. */
 	public record Shield() implements CustomPacketPayload {
 		public static final Type<Shield> TYPE = payloadType("shield");
@@ -171,6 +182,17 @@ public final class ModPayloads {
 
 		@Override
 		public Type<SpendSkillPoint> type() {
+			return TYPE;
+		}
+	}
+
+	/** Skill tree screen's Buy button: trade XP for one ability point. */
+	public record BuySkillPoint() implements CustomPacketPayload {
+		public static final Type<BuySkillPoint> TYPE = payloadType("buy_skill_point");
+		public static final StreamCodec<RegistryFriendlyByteBuf, BuySkillPoint> CODEC = StreamCodec.unit(new BuySkillPoint());
+
+		@Override
+		public Type<BuySkillPoint> type() {
 			return TYPE;
 		}
 	}

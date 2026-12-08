@@ -3,6 +3,7 @@ package com.jesse.jessemod.client;
 import com.jesse.jessemod.ability.LaunchAbility;
 import com.jesse.jessemod.ability.SeizeAbility;
 import com.jesse.jessemod.ability.ShieldAbility;
+import com.jesse.jessemod.item.ServiceWeaponItem;
 import com.jesse.jessemod.network.ModPayloads;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.Unlock;
@@ -39,6 +40,8 @@ public final class ClientAbilityController {
 	private static final GizmoStyle LAUNCH_HIGHLIGHT = GizmoStyle.strokeAndFill(0xFF8FE8FF, 2.5f, 0x308FE8FF);
 
 	private static BlockPos highlightedBlock;
+	/** Is the Launch outline being drawn this tick? Only with the Service Weapon in hand. */
+	private static boolean outlineVisible;
 	private static LivingEntity highlightedMob;
 	private static Entity highlightedProjectile;
 	private static List<LivingEntity> glowTargets = List.of();
@@ -111,14 +114,22 @@ public final class ClientAbilityController {
 		ClientLevitation.tick(mc, player);
 
 		// END_CLIENT_TICK runs inside vanilla's per-tick gizmo collection, so this
-		// outline is drawn every frame until the next tick replaces it.
-		if (highlightedProjectile != null) {
-			Gizmos.cuboid(highlightedProjectile.getBoundingBox().inflate(0.1), LAUNCH_HIGHLIGHT);
-		} else if (highlightedMob != null) {
-			Gizmos.cuboid(highlightedMob.getBoundingBox().inflate(0.05), LAUNCH_HIGHLIGHT);
-		} else if (highlightedBlock != null) {
-			Gizmos.cuboid(highlightedBlock, 0.02f, LAUNCH_HIGHLIGHT);
+		// outline is drawn every frame until the next tick replaces it. It only shows with the
+		// Service Weapon in hand (either hand); Launch itself still works without it.
+		outlineVisible = ServiceWeaponItem.isWeapon(player.getMainHandItem()) || ServiceWeaponItem.isWeapon(player.getOffhandItem());
+		if (outlineVisible) {
+			if (highlightedProjectile != null) {
+				Gizmos.cuboid(highlightedProjectile.getBoundingBox().inflate(0.1), LAUNCH_HIGHLIGHT);
+			} else if (highlightedMob != null) {
+				Gizmos.cuboid(highlightedMob.getBoundingBox().inflate(0.05), LAUNCH_HIGHLIGHT);
+			} else if (highlightedBlock != null) {
+				Gizmos.cuboid(highlightedBlock, 0.02f, LAUNCH_HIGHLIGHT);
+			}
 		}
+	}
+
+	public static boolean outlineVisible() {
+		return outlineVisible;
 	}
 
 	// ---- Targeting ------------------------------------------------------------
@@ -266,6 +277,10 @@ public final class ClientAbilityController {
 			if (target != null) {
 				ClientPlayNetworking.send(new ModPayloads.Seize(target.getId()));
 			}
+		}
+
+		while (ModKeyMappings.RECALL.consumeClick()) {
+			ClientPlayNetworking.send(new ModPayloads.Recall());
 		}
 
 		while (ModKeyMappings.SHIELD.consumeClick()) {

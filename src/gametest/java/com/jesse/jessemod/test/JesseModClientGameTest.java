@@ -10,6 +10,7 @@ import com.jesse.jessemod.client.SkillTreeScreen;
 import com.jesse.jessemod.client.config.JesseModConfigScreen;
 import com.jesse.jessemod.config.JesseModConfig;
 import com.jesse.jessemod.entity.LaunchDamage;
+import com.jesse.jessemod.entity.ChargeRoundEntity;
 import com.jesse.jessemod.entity.LaunchedBlockEntity;
 import com.jesse.jessemod.item.ServiceWeaponItem;
 import com.jesse.jessemod.network.ModPayloads;
@@ -23,6 +24,8 @@ import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.WeaponForm;
 import com.jesse.jessemod.registry.ModAttachments;
 import com.jesse.jessemod.registry.ModComponents;
+import com.jesse.jessemod.soulbound.Binding;
+import com.jesse.jessemod.soulbound.Soulbound;
 import com.jesse.jessemod.registry.ModItems;
 import com.jesse.jessemod.skill.SkillData;
 import com.jesse.jessemod.skill.SkillManager;
@@ -80,6 +83,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 			ctx.waitTicks(5);
 
 			testLocks(ctx); // also tests the skill tree; ends with every ability unlocked for the tests below
+			testBuySkillPoints(ctx);
 			testFiringAndAiming(ctx);
 			testFormWheel(ctx);
 			testFormDamage(ctx);
@@ -89,6 +93,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 			testEvade(ctx);
 			testShield(ctx);
 			testLevitate(ctx);
+			testSoulbound(ctx); // last: it dies and respawns
 
 			ctx.takeScreenshot("jessemod_final_hud");
 
@@ -178,6 +183,176 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 	private float ammo() {
 		return server.computeOnServer(s -> PowerManager.get(player(s)).ammo);
+	}
+
+	// ---- Buying ability points with XP ------------------------------------------
+
+	private void buySkillPoint(ClientGameTestContext ctx) {
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.BuySkillPoint()));
+		ctx.waitTicks(3);
+	}
+
+	private void setXpLevel(int level) {
+		server.runCommand("xp set @a " + level + " levels");
+		server.runCommand("xp set @a 0 points");
+	}
+
+	private int skillPoints() {
+		return server.computeOnServer(s -> SkillTree.data(player(s)).points());
+	}
+
+	private int xpLevel() {
+		return server.computeOnServer(s -> player(s).experienceLevel);
+	}
+
+	/** One point costs the XP of levels 0-10 (160), taken off as points: at level 30 that's under 2 levels. */
+	private void testBuySkillPoints(ClientGameTestContext ctx) {
+		SkillData saved = server.computeOnServer(s -> SkillTree.data(player(s)));
+		server.runOnServer(s -> SkillManager.set(player(s), SkillData.EMPTY));
+		check(SkillTree.XP_PER_POINT == 160, "a point should cost the 160 XP of levels 0-10, got " + SkillTree.XP_PER_POINT);
+
+		setXpLevel(9); // 135 XP: not enough
+		ctx.waitTicks(3);
+		buySkillPoint(ctx);
+		check(skillPoints() == 0 && xpLevel() == 9, "at level 9 a point can't be bought, points " + skillPoints() + ", level " + xpLevel());
+
+		setXpLevel(10); // exactly 160 XP
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
+		ctx.waitTicks(5);
+		ctx.takeScreenshot("jessemod_skill_tree_buy"); // Buy / Reset / Done along the bottom
+		ctx.setScreen(() -> null);
+		ctx.waitTicks(2);
+		buySkillPoint(ctx);
+		check(skillPoints() == 1 && xpLevel() == 0, "level 10 should buy 1 point and leave level 0, points " + skillPoints() + ", level " + xpLevel());
+
+		setXpLevel(30);
+		ctx.waitTicks(3);
+		int xpBefore = server.computeOnServer(s -> SkillTree.totalXp(player(s)));
+		buySkillPoint(ctx);
+		int xpAfter = server.computeOnServer(s -> SkillTree.totalXp(player(s)));
+		check(skillPoints() == 2, "level 30 should buy a point, points " + skillPoints());
+		check(Math.abs(xpBefore - xpAfter - SkillTree.XP_PER_POINT) <= 1, "a point should cost 160 XP points, cost " + (xpBefore - xpAfter));
+		check(xpLevel() == 28, "160 XP at level 30 is under 2 levels (not 10): level should be 28, got " + xpLevel());
+
+		// Enough points for the whole tree already: no more.
+		server.runOnServer(s -> SkillManager.set(player(s), SkillData.EMPTY.withPoints(SkillNode.TOTAL_LEVELS)));
+		setXpLevel(30);
+		ctx.waitTicks(3);
+		buySkillPoint(ctx);
+		check(skillPoints() == SkillNode.TOTAL_LEVELS && xpLevel() == 30, "with points for the whole tree, buying should be refused");
+
+		server.runOnServer(s -> SkillManager.set(player(s), saved));
+		setXpLevel(0);
+		ctx.waitTicks(3);
+	}
+
+	// ---- Soulbound Service Weapon ------------------------------------------------
+
+	private ItemEntity droppedWeapon(MinecraftServer s) {
+		List<ItemEntity> items = player(s).level().getEntitiesOfClass(ItemEntity.class, player(s).getBoundingBox().inflate(16),
+				i -> ServiceWeaponItem.isWeapon(i.getItem()));
+		return items.isEmpty() ? null : items.getFirst();
+	}
+
+	private boolean holdsCurrentWeapon(MinecraftServer s) {
+		ServerPlayer p = player(s);
+		for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+			ItemStack stack = p.getInventory().getItem(i);
+			if (ServiceWeaponItem.isWeapon(stack) && Soulbound.isCurrent(p, stack)) return true;
+		}
+		return false;
+	}
+
+	private int bondGeneration() {
+		return server.computeOnServer(s -> Soulbound.bond(player(s)).generation());
+	}
+
+	private void testSoulbound(ClientGameTestContext ctx) {
+		clearArena();
+		refill();
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[0]);
+		ctx.waitTicks(3);
+
+		// The weapon bound itself to whoever held it first.
+		check(server.computeOnServer(s -> {
+			Binding b = Soulbound.binding(player(s).getMainHandItem());
+			return b != null && b.owner().equals(player(s).getUUID()) && Soulbound.isCurrent(player(s), player(s).getMainHandItem());
+		}), "the held weapon should be bound to the player as their current weapon");
+		int generation = bondGeneration();
+
+		// Dropped: indestructible, and caught on its way into the void and handed back.
+		ctx.getInput().pressKey(options -> options.keyDrop);
+		ctx.waitTicks(5);
+		check(server.computeOnServer(s -> droppedWeapon(s) != null), "Q should drop the weapon as an item");
+		check(server.computeOnServer(s -> {
+			ItemEntity item = droppedWeapon(s);
+			item.hurtServer(player(s).level(), player(s).level().damageSources().lava(), 1000f);
+			return item.isAlive() && item.isInvulnerable();
+		}), "a dropped bound weapon should survive lava");
+		server.runOnServer(s -> {
+			ItemEntity item = droppedWeapon(s);
+			item.teleportTo(item.getX(), player(s).level().getMinY() - 20, item.getZ());
+		});
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> holdsCurrentWeapon(s) && droppedWeapon(s) == null),
+				"a weapon falling into the void should come back to its owner");
+
+		// Recall: lose it, press Recall, a new one appears; the old copy then dissolves.
+		ItemStack lost = server.computeOnServer(s -> player(s).getMainHandItem().copy());
+		server.runOnServer(s -> player(s).getInventory().clearContent());
+		ctx.waitTicks(2);
+		ctx.getInput().pressKey(ModKeyMappings.RECALL);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> ServiceWeaponItem.isWeapon(player(s).getMainHandItem()) && holdsCurrentWeapon(s)),
+				"Recall should put a new weapon in the empty hand");
+		check(bondGeneration() == generation + 1, "Recall should make a new generation, got " + bondGeneration());
+		server.runOnServer(s -> player(s).getInventory().setItem(5, lost));
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> player(s).getInventory().getItem(5).isEmpty()), "the old copy should dissolve once it's back in the inventory");
+		ctx.getInput().pressKey(ModKeyMappings.RECALL);
+		ctx.waitTicks(4);
+		check(bondGeneration() == generation + 1, "Recall with the weapon already here should do nothing");
+
+		// Someone else's weapon doesn't fire.
+		Binding mine = server.computeOnServer(s -> Soulbound.binding(player(s).getMainHandItem()));
+		server.runOnServer(s -> player(s).getMainHandItem().set(ModComponents.BINDING, new Binding(UUID.randomUUID(), "Someone", 1)));
+		refill();
+		ctx.waitTicks(3);
+		float before = ammo();
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(4);
+		check(ammo() == before, "someone else's weapon must not fire, ammo " + before + " -> " + ammo());
+		server.runOnServer(s -> player(s).getMainHandItem().set(ModComponents.BINDING, mine));
+		ctx.waitTicks(3);
+
+		// Death: the weapon isn't dropped, and it's back after respawning. Skill bonuses (extra
+		// hearts here) must survive it too.
+		server.runCommand("jessemod skills set @a core_health 3");
+		ctx.waitTicks(2);
+		double maxHealthBefore = server.computeOnServer(s -> (double) player(s).getMaxHealth());
+		check(maxHealthBefore > 20.0, "Health 3 should give extra hearts, max health " + maxHealthBefore);
+		server.runCommand("kill @a");
+		ctx.waitTicks(5);
+		check(server.computeOnServer(s -> droppedWeapon(s) == null), "dying must not drop the bound weapon");
+		ctx.runOnClient(mc -> mc.player.respawn());
+		ctx.setScreen(() -> null);
+		ctx.waitTicks(20);
+		check(server.computeOnServer(s -> player(s).isAlive()), "the player should have respawned");
+		String state = server.computeOnServer(s -> "kept " + Soulbound.bond(player(s)).kept().size()
+				+ ", generation " + Soulbound.bond(player(s)).generation() + ", main hand " + player(s).getMainHandItem());
+		check(server.computeOnServer(s -> holdsCurrentWeapon(s)), "the weapon should be back after respawning (" + state + ")");
+		check(bondGeneration() == generation + 1, "dying must not make a new weapon generation");
+		double maxHealthAfter = server.computeOnServer(s -> (double) player(s).getMaxHealth());
+		check(maxHealthAfter == maxHealthBefore, "skill hearts should survive death: max health " + maxHealthBefore + " -> " + maxHealthAfter);
+
+		// Back to the arena for the final screenshots.
+		server.runCommand("effect give @a minecraft:resistance infinite 255 true");
+		server.runCommand("effect give @a minecraft:saturation infinite 255 true");
+		clearArena();
+		refill();
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[0]);
+		ctx.waitTicks(5);
 	}
 
 	// ---- Ability locks ---------------------------------------------------------
@@ -371,6 +546,19 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		check(server.computeOnServer(s -> ServiceWeaponItem.shotsPerFullAmmo(player(s), WeaponForm.GRIP)) == 12,
 				"without overheating Grip should hold 12 full shots");
 
+		// Weapon Mastery: Shatter +7 pellets, Pierce +100% damage, Charge +75% (on top of the shared Firepower bonus).
+		int ultimateLevel = server.computeOnServer(s -> SkillTree.data(player(s)).level(SkillNode.WEAPON_ULTIMATE));
+		server.runCommand("jessemod skills set @a weapon_ultimate 1");
+		check(server.computeOnServer(s -> SkillTree.pellets(player(s), WeaponForm.SHATTER)) == WeaponForm.SHATTER.pellets + 7,
+				"Weapon Mastery should give Shatter 7 more pellets");
+		float pierceExtra = server.computeOnServer(s -> SkillTree.weaponDamageMultiplier(player(s), WeaponForm.PIERCE)
+				- SkillTree.weaponDamageMultiplier(player(s), WeaponForm.GRIP));
+		check(Math.abs(pierceExtra - 1.0f) < 1.0E-4f, "Weapon Mastery should give Pierce +100% damage, got +" + pierceExtra);
+		float chargeExtra = server.computeOnServer(s -> SkillTree.weaponDamageMultiplier(player(s), WeaponForm.CHARGE)
+				- SkillTree.weaponDamageMultiplier(player(s), WeaponForm.GRIP));
+		check(Math.abs(chargeExtra - 0.75f) < 1.0E-4f, "Weapon Mastery should give Charge +75% damage, got +" + chargeExtra);
+		server.runCommand("jessemod skills set @a weapon_ultimate " + ultimateLevel);
+
 		// Creative counts as a maxed tree.
 		server.runCommand("gamemode creative @a");
 		ctx.waitTicks(3);
@@ -506,7 +694,9 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.getInput().lookAt(base.offset(0, 1, 3));
 		ctx.waitTicks(3);
 		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
-		ctx.waitTicks(4);
+		ctx.waitTicks(1);
+		ctx.takeScreenshot("jessemod_shot_shatter"); // embers + smoke, muzzle puff
+		ctx.waitTicks(3);
 		check(server.computeOnServer(s -> zombiesNear(s, close, 1.5).isEmpty()), "Shatter at 3 m should one-shot a zombie");
 
 		// Pierce one-shots a zombie hiding behind a 1-block-thick wall.
@@ -524,7 +714,9 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.takeScreenshot("jessemod_hud_pierce_charging"); // 3-segment ring + inner charge arc half full
 		ctx.waitTicks(WeaponForm.PIERCE.cooldown + 6 - 10);
 		ctx.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
-		ctx.waitTicks(4);
+		ctx.waitTicks(1);
+		ctx.takeScreenshot("jessemod_shot_pierce"); // white beam, blue soul fire at the end
+		ctx.waitTicks(3);
 		check(server.computeOnServer(s -> zombiesNear(s, behind, 1.5).isEmpty()),
 				"Pierce should one-shot a zombie through a 1-block wall");
 
@@ -581,6 +773,30 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		});
 		check(bystanderHealth < 20f, "the Charge blast radius should reach a mob 3 blocks away, its health " + bystanderHealth);
 
+		// The Charge trail stays whole for the round's flight and goes when it detonates.
+		clearArena();
+		refill();
+		server.runCommand("time set noon"); // daylight for the screenshot; the arena has no zombies to burn
+		ctx.getInput().lookAt(base.offset(0, 2, 60));
+		ctx.waitTicks(3);
+		ctx.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(12);
+		ctx.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(30); // well past a dust particle's normal lifetime
+		ctx.takeScreenshot("jessemod_charge_trail"); // the line runs back to near the gun
+		server.runCommand("time set midnight");
+		java.util.concurrent.atomic.AtomicReference<ChargeRoundEntity> round = new java.util.concurrent.atomic.AtomicReference<>();
+		int points = ctx.computeOnClient(mc -> {
+			List<ChargeRoundEntity> rounds = mc.level.getEntitiesOfClass(ChargeRoundEntity.class, mc.player.getBoundingBox().inflate(120));
+			if (rounds.isEmpty()) return -1;
+			round.set(rounds.getFirst());
+			return rounds.getFirst().trailPoints();
+		});
+		check(points >= 100, "a Charge round 30 ticks into its flight should still show its whole trail, points " + points);
+		ctx.waitTicks(70); // past its 80-tick life: it has detonated
+		check(ctx.computeOnClient(mc -> round.get().isRemoved() && round.get().trailPoints() == 0),
+				"the Charge trail should go once the round detonates");
+
 		setForm(ctx, WeaponForm.GRIP);
 		clearArena();
 	}
@@ -595,6 +811,16 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(4);
 		BlockPos highlighted = ctx.computeOnClient(mc -> ClientAbilityController.highlightedBlock());
 		check(block.equals(highlighted), "looking at cobblestone should highlight it, highlighted " + highlighted);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.outlineVisible()), "with the weapon in hand the outline should show");
+
+		// Weapon not in hand (an empty hotbar slot): the target is still picked, but no outline is drawn.
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[8]);
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> !ClientAbilityController.outlineVisible() && block.equals(ClientAbilityController.highlightedBlock())),
+				"without the weapon in hand the outline should hide (the block is still the Launch target)");
+		ctx.takeScreenshot("jessemod_launch_no_outline_without_weapon");
+		ctx.getInput().pressKey(options -> options.keyHotbarSlots[0]);
+		ctx.waitTicks(3);
 
 		// Grab, then cancel: the block flies home and is placed again; energy refunded.
 		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
@@ -672,6 +898,13 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 				i -> i.getItem().is(Items.ARROW)).isEmpty()), "a cancelled arrow should drop as an arrow item");
 
 		// Collateral: target 8 blocks ahead, one zombie right behind it, one off to the side.
+		// Launch damage skills off (catching arrows needs Projectiles 1): with the tree maxed a caught
+		// arrow deals 18 x 2.25 and its 75% collateral both one-shot a 20 HP zombie, so there'd be
+		// nothing left to compare. The levels are put back afterwards.
+		int powerLevel = server.computeOnServer(s -> SkillTree.data(player(s)).level(SkillNode.LAUNCH_POWER));
+		int projectileLevel = server.computeOnServer(s -> SkillTree.data(player(s)).level(SkillNode.LAUNCH_PROJECTILES));
+		server.runCommand("jessemod skills set @a launch_power 0");
+		server.runCommand("jessemod skills set @a launch_projectiles 1");
 		clearArena();
 		refill();
 		Vec3 target = floorPos(0, 8);
@@ -699,6 +932,8 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		check(behindHp < 20f, "the arrow should also hit the zombie right behind the target, health " + behindHp);
 		check(behindHp > targetHp, "collateral damage should be less than the direct hit: " + behindHp + " vs " + targetHp);
 		check(asideHp == 20f, "a zombie off to the side should not be hit, health " + asideHp);
+		server.runCommand("jessemod skills set @a launch_power " + powerLevel);
+		server.runCommand("jessemod skills set @a launch_projectiles " + projectileLevel);
 		clearArena();
 	}
 
@@ -746,7 +981,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		server.runOnServer(s -> {
 			Inventory inv = player(s).getInventory();
 			inv.setItem(1, ItemStack.EMPTY);
-			inv.setItem(5, new ItemStack(Items.ARROW, 4));
+			inv.setItem(5, new ItemStack(Items.STICK, 4));
 			inv.setItem(20, new ItemStack(Items.STONE, 5)); // main inventory, not the hotbar
 		});
 		check(server.computeOnServer(s -> LaunchAbility.findInventoryBlockSlot(player(s)) == -1), "no hotbar blocks: nothing to pick");
@@ -772,6 +1007,34 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(25);
 		check(zombieHealth(target) < 20f, "the obsidian should hit its target, health " + zombieHealth(target));
 		check(zombieHealth(behind) < 20f, "dense blocks should also hit the zombie behind the target, health " + zombieHealth(behind));
+
+		// Arrows: Sneak + Launch takes one from the offhand, like a block. Thrown with no glowing
+		// target, it flies straight at the crosshair (here a spot up and to the right on a wall).
+		clearArena();
+		refill();
+		server.runCommand(String.format("fill %d %d %d %d %d %d minecraft:stone",
+				base.getX() - 4, base.getY(), base.getZ() + 8, base.getX() + 4, base.getY() + 5, base.getZ() + 8));
+		server.runOnServer(s -> player(s).setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.ARROW, 3)));
+		ctx.getInput().lookAt(base.offset(2, 3, 8));
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> LaunchAbility.findInventoryBlockSlot(player(s)) == Inventory.SLOT_OFFHAND),
+				"Sneak + Launch should pick the offhand arrows");
+		sneakLaunch(ctx);
+		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isProjectile()),
+				"Sneak + Launch should hold an arrow from the inventory");
+		check(server.computeOnServer(s -> player(s).getOffhandItem().getCount() == 2), "one arrow should be used up");
+		ctx.waitTicks(4);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(1);
+		double aim = server.computeOnServer(s -> {
+			List<LaunchedBlockEntity> flying = player(s).level().getEntitiesOfClass(LaunchedBlockEntity.class,
+					player(s).getBoundingBox().inflate(12), LaunchedBlockEntity::isProjectile);
+			if (flying.isEmpty()) return -1.0;
+			LaunchedBlockEntity arrow = flying.getFirst();
+			Vec3 toCrosshair = LaunchAbility.crosshairPoint(player(s)).subtract(arrow.center()).normalize();
+			return arrow.getDeltaMovement().normalize().dot(toCrosshair);
+		});
+		check(aim > 0.999, "a thrown arrow should fly straight at the crosshair (direction match " + aim + ")");
 
 		// Put things back the way the other tests expect.
 		server.runOnServer(s -> {
@@ -1007,10 +1270,12 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(5);
 		Vec3 before = server.computeOnServer(s -> player(s).position());
 		ctx.getInput().pressKey(ModKeyMappings.EVADE);
-		ctx.waitTicks(10);
+		// 7 ticks: the dash covers 10 blocks in 4 (2.5 blocks a tick); the old 1.5 needed 7 plus the round trip.
+		ctx.waitTicks(7);
 		Vec3 after = server.computeOnServer(s -> player(s).position());
 		double moved = Math.hypot(after.x - before.x, after.z - before.z);
-		check(moved > 8.5 && moved < 11.5, "Evade with no movement keys should dash ~10 blocks forward, moved " + moved);
+		check(moved > 8.5 && moved < 11.5, "Evade with no movement keys should dash ~10 blocks forward within 7 ticks, moved " + moved);
+		ctx.waitTicks(3);
 		check(after.z < before.z, "facing north, the dash should go north (-Z)");
 
 		// Config: changing a value and applying it takes effect; defaults stay untouched.

@@ -5,6 +5,11 @@ import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.WeaponForm;
 import com.jesse.jessemod.registry.ModComponents;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.server.level.ServerLevel;
+import com.jesse.jessemod.soulbound.Soulbound;
+import com.jesse.jessemod.soulbound.Binding;
 import com.jesse.jessemod.skill.SkillTree;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -73,19 +78,15 @@ public class ServiceWeaponItem extends Item {
 		return stack.getItem() instanceof ServiceWeaponItem;
 	}
 
-	/**
-	 * How many Charge rounds a hold of {@code ticksHeld} has built up. {@code chargeSpeed} is how
-	 * many times faster than normal they load (Charge's ultimate; see SkillTree).
-	 */
-	public static int chargeRounds(float chargeSpeed, int ticksHeld) {
-		float charged = ticksHeld * chargeSpeed;
-		if (charged < CHARGE_FIRST_ROUND) return 0;
-		return Math.min(CHARGE_MAX_ROUNDS, 1 + (int) ((charged - CHARGE_FIRST_ROUND) / CHARGE_ROUND_INTERVAL));
+	/** How many Charge rounds a hold of {@code ticksHeld} has built up. */
+	public static int chargeRounds(int ticksHeld) {
+		if (ticksHeld < CHARGE_FIRST_ROUND) return 0;
+		return Math.min(CHARGE_MAX_ROUNDS, 1 + (ticksHeld - CHARGE_FIRST_ROUND) / CHARGE_ROUND_INTERVAL);
 	}
 
 	/** True on the tick another Charge round becomes ready. */
-	public static boolean isChargeRoundThreshold(float chargeSpeed, int ticksHeld) {
-		return chargeRounds(chargeSpeed, ticksHeld) > chargeRounds(chargeSpeed, ticksHeld - 1);
+	public static boolean isChargeRoundThreshold(int ticksHeld) {
+		return chargeRounds(ticksHeld) > chargeRounds(ticksHeld - 1);
 	}
 
 	/**
@@ -119,7 +120,6 @@ public class ServiceWeaponItem extends Item {
 			start = 0;
 			length = form.cooldown;
 		} else if (form == WeaponForm.CHARGE) {
-			ticksHeld *= SkillTree.chargeSpeedMultiplier(player);
 			start = stage == 0 ? 0 : CHARGE_FIRST_ROUND + (stage - 1) * CHARGE_ROUND_INTERVAL;
 			length = stage == 0 ? CHARGE_FIRST_ROUND : CHARGE_ROUND_INTERVAL;
 		} else {
@@ -159,6 +159,16 @@ public class ServiceWeaponItem extends Item {
 		tooltip.accept(Component.translatable("item.jessemod.service_weapon.form", form.displayName()).withStyle(ChatFormatting.GOLD));
 		tooltip.accept(Component.translatable("item.jessemod.service_weapon.desc." + form.getSerializedName()).withStyle(ChatFormatting.GRAY));
 		tooltip.accept(Component.translatable("item.jessemod.service_weapon.hint").withStyle(ChatFormatting.DARK_GRAY));
+		Binding binding = Soulbound.binding(stack);
+		tooltip.accept(binding != null
+				? Component.translatable("item.jessemod.service_weapon.bound", binding.ownerName()).withStyle(ChatFormatting.LIGHT_PURPLE)
+				: Component.translatable("item.jessemod.service_weapon.unbound").withStyle(ChatFormatting.LIGHT_PURPLE));
+	}
+
+	/** Soulbound: binds to whoever holds it first; an older copy of your weapon dissolves. */
+	@Override
+	public void inventoryTick(ItemStack stack, ServerLevel level, Entity entity, EquipmentSlot slot) {
+		Soulbound.inventoryTick(stack, level, entity);
 	}
 
 	// ---- Form switching (from the keybind packet) ------------------------------
@@ -169,10 +179,7 @@ public class ServiceWeaponItem extends Item {
 		if (stack == null) return;
 		WeaponForm current = getForm(stack);
 		WeaponForm next = nextUnlockedForm(player, current, backwards);
-		if (next == current) {
-			player.sendOverlayMessage(Component.translatable("message.jessemod.no_other_forms").withStyle(ChatFormatting.RED));
-			return;
-		}
+		if (next == current) return; // no other form unlocked: nothing happens
 		applyForm(player, stack, next);
 	}
 
@@ -200,8 +207,9 @@ public class ServiceWeaponItem extends Item {
 	}
 
 	private static ItemStack heldWeapon(ServerPlayer player) {
-		if (isWeapon(player.getMainHandItem())) return player.getMainHandItem();
-		if (isWeapon(player.getOffhandItem())) return player.getOffhandItem();
+		ItemStack stack = isWeapon(player.getMainHandItem()) ? player.getMainHandItem()
+				: isWeapon(player.getOffhandItem()) ? player.getOffhandItem() : null;
+		if (stack != null) return Soulbound.refuseIfNotOwner(player, stack) ? null : stack;
 		player.sendOverlayMessage(Component.translatable("message.jessemod.no_weapon").withStyle(ChatFormatting.RED));
 		return null;
 	}
@@ -209,6 +217,7 @@ public class ServiceWeaponItem extends Item {
 	private static void applyForm(ServerPlayer player, ItemStack stack, WeaponForm next) {
 		PowerManager.get(player).triggerHeld = false; // a half-charged shot doesn't carry over
 		stack.set(ModComponents.WEAPON_FORM, next);
+		Soulbound.rememberForm(player, next);
 		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
 				SoundEvents.ARMOR_EQUIP_IRON.value(), SoundSource.PLAYERS, 0.8f, 1.4f);
 		player.sendOverlayMessage(Component.translatable("message.jessemod.form_switched", next.displayName())

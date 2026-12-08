@@ -95,8 +95,8 @@ public final class PowerConfig {
 	// ---- Evade ----------------------------------------------------------------
 	public static float EVADE_COST = 20f;
 	public static int EVADE_COOLDOWN = 14;
-	/** Blocks per tick during the dash: 10 blocks takes ~7 ticks (a third of a second). */
-	public static final double EVADE_SPEED = 1.5;
+	/** Blocks per tick during the dash: 10 blocks takes 4 ticks (a fifth of a second). */
+	public static final double EVADE_SPEED = 2.5;
 	/** How long a parry blocks hits (0.4 s). */
 	public static int PARRY_WINDOW_TICKS = 8;
 

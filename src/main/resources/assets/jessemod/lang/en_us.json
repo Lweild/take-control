@@ -40,7 +40,7 @@
 	"hud.jessemod.launch_shielded": "[%s] Lower your shield to launch",
 	"hud.jessemod.seize": "[%s] Seize %s",
 
-	"message.jessemod.launch_no_blocks": "No blocks in your offhand or hotbar to launch",
+	"message.jessemod.launch_no_blocks": "No blocks or arrows in your offhand or hotbar to launch",
 	"message.jessemod.shield_up": "Lower your shield first",
 	"message.jessemod.no_weapon": "Hold the Service Weapon to change its form",
 	"message.jessemod.form_switched": "Form: %s",
@@ -137,11 +137,9 @@
 	"death.attack.jessemod.launch": "%1$s was crushed by debris",
 	"death.attack.jessemod.launch.player": "%1$s was crushed by debris launched by %2$s",
 
-	"message.jessemod.locked": "Locked: %s (see the skill tree)",
 	"message.jessemod.skill_maxed": "%s is already at max level",
 	"message.jessemod.skill_requires": "%2$s must be at max level first",
 	"message.jessemod.skill_no_points": "No ability points left",
-	"message.jessemod.no_other_forms": "No other weapon forms unlocked yet",
 
 	"unlock.jessemod.form_shatter": "Shatter form",
 	"unlock.jessemod.form_spin": "Spin form",
@@ -171,6 +169,10 @@
 	"screen.jessemod.skill_tree": "Skill Tree",
 	"screen.jessemod.skill_tree.points": "Ability points: %s    Spent: %s / %s",
 	"screen.jessemod.skill_tree.reset": "Reset tree",
+	"screen.jessemod.skill_tree.buy": "Buy point (%s XP)",
+	"screen.jessemod.skill_tree.buy.tooltip": "Trade %s XP (what levels 0 to %s take) for 1 ability point. It comes off your XP bar, not as whole levels, so it costs fewer levels the higher you are. You have %s XP.",
+	"message.jessemod.skill_points_full": "You already have enough points for the whole tree",
+	"message.jessemod.skill_points_need_xp": "You need %s XP for an ability point (you have %s)",
 	"screen.jessemod.skill_tree.reset_confirm": "Click again to reset",
 	"screen.jessemod.skill_tree.creative": "Creative mode: every skill is active",
 	"screen.jessemod.skill_tree.center": "Origin",
@@ -223,8 +225,8 @@
 	"skill.jessemod.weapon_ultimate.desc.1": "Grip: a shot that hits gives its ammo back",
 	"skill.jessemod.weapon_ultimate.desc.2": "Shatter: +%s pellets and a wider spread",
 	"skill.jessemod.weapon_ultimate.desc.3": "Spin: a quarter of the ammo per shot, twice the fire rate",
-	"skill.jessemod.weapon_ultimate.desc.4": "Pierce: no charging, fires on click (once every %s s)",
-	"skill.jessemod.weapon_ultimate.desc.5": "Charge: %sx faster rounds and charging, %sx blast radius, +%s%% damage",
+	"skill.jessemod.weapon_ultimate.desc.4": "Pierce: no charging, fires on click (once every %s s), +%s%% damage",
+	"skill.jessemod.weapon_ultimate.desc.5": "Charge: %sx blast radius, +%s%% damage",
 	"skill.jessemod.seize": "Seize",
 	"skill.jessemod.seize.desc": "Unlocks Seize: works on enemies at %s%% health or less",
 	"skill.jessemod.launch_efficiency": "Efficient Launch",
@@ -236,5 +238,15 @@
 	"skill.jessemod.launch_power.desc.2": "Unlocks launching blocks from your inventory (Sneak + Launch)",
 	"skill.jessemod.launch_mastery": "Launch Mastery",
 	"skill.jessemod.launch_mastery.desc.1": "Hold up to 3 objects at once",
-	"skill.jessemod.launch_mastery.desc.2": "Pick up weakened mobs (at %s%% health or less) as Launch objects"
+	"skill.jessemod.launch_mastery.desc.2": "Pick up weakened mobs (at %s%% health or less) as Launch objects",
+
+	"key.jessemod.recall_weapon": "Recall Service Weapon",
+	"item.jessemod.service_weapon.bound": "Soulbound to %s",
+	"item.jessemod.service_weapon.unbound": "Soulbound: binds to the first player who holds it",
+	"message.jessemod.weapon_bound": "The Service Weapon is now bound to you",
+	"message.jessemod.weapon_not_yours": "This weapon is bound to %s",
+	"message.jessemod.weapon_dissolved": "An old copy of your weapon dissolved",
+	"message.jessemod.weapon_returned": "Your Service Weapon returns to you",
+	"message.jessemod.weapon_recalled": "Service Weapon recalled",
+	"message.jessemod.weapon_already_here": "Your Service Weapon is already with you"
 }

@@ -85,6 +85,28 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
   `handleKeybinds` (vanilla discards them while an item is in use) and blocks mining/melee; while Launch objects
   are held it also turns right-click into "add object".
 
+**Soulbound weapon.** `soulbound/Soulbound` holds all of it. The stack carries a synced `jessemod:binding`
+component (`Binding`: owner UUID, name, generation); the player carries `ModAttachments.WEAPON_BOND`
+(`WeaponBond`: generation, last form, weapons kept through death; persistent, `copyOnDeath`, server only).
+Unbound stacks bind in `ServiceWeaponItem.inventoryTick`, and every binding bumps the generation, so only the
+newest stack is real: older ones dissolve in the owner's inventory tick or, as item entities, in
+`Soulbound.tick` while the owner is online. That's what makes Recall (`B`, `Recall` payload) dupe-proof.
+Death: `PlayerDropEquipmentMixin` (HEAD of `Player.dropEquipment`) moves the current weapon into the bond
+unless `KEEP_INVENTORY`; `Soulbound.tick` gives it back once the player is alive (done from
+`AFTER_RESPAWN` it never came back, as the gametest showed). Dropped: `ENTITY_LOAD` makes the item entity
+unlimited-lifetime, invulnerable (item entities only take damage through `isInvulnerableToBase`) and
+owner-only pickup (`setTarget`); `Soulbound.tick` catches it 8 blocks under the world before vanilla's void
+removal. Non-owners: `Soulbound.refuseIfNotOwner` in `WeaponFiring.onTrigger`, form switching, and
+`ClientWeaponController`.
+
+**Shot particles:** hitscan forms pick their trail/impact in `WeaponFiring.shotParticles` (one look per form).
+Charge rounds draw their own trail client-side; the core line is spawned through `entity/TrailParticles` (a hook the
+client sets, giving long-lived particles with a remover) so it never fades in flight, and
+`ChargeRoundEntity.onClientRemoval` removes it when the round detonates. The trail is drawn from an
+`END_CLIENT_TICK` hook (`ChargeRoundEntity.clientTrailTick`), not the entity's own tick: the user's pack runs Entity
+Culling with `tickCulling`, which stops ticking the model-less round ~24 blocks out (the dev client doesn't have it).
+Each call draws from where the last line ended (`trailEnd`) to the round's server-synced position, so jumps leave no gaps.
+
 **Service Weapon look:** `assets/jessemod/items/service_weapon.json` is a `minecraft:select` on the
 `jessemod:weapon_form` component (case names = `WeaponForm` serialized ids), one model + 16x16 texture per form
 (`service_weapon_<form>`); `models/item/service_weapon.json` holds the shared hand transforms.
@@ -94,12 +116,16 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
 Seized mobs carry a persistent, client-synced `SEIZED_BY` UUID attachment; their AI is rebuilt on entity load.
 Out of combat (vanilla `lastHurtMob`/`lastHurtByMob` timestamps + target) they fade to death (`SeizeAbility.tickVisuals`).
 Client glow (Launch targets orange, seized mobs blue) goes through `ClientAbilityController.glowColor`.
+The Launch pick-up outline (`Gizmos.cuboid` in `ClientAbilityController.tick`) is drawn only with the Service
+Weapon in either hand (`outlineVisible`); targeting still runs without it, so Launch works empty-handed.
 
 **Launch objects.** `entity/LaunchedBlockEntity` has a synced *kind*: world block, mob body (synced entity-type id;
 the mob is killed on pickup), caught projectile (same id field, drawn by the projectile's own renderer; which ones is the
 `jessemod:launchable_projectiles` entity tag), or inventory block. The server-only `returnStack` is what cancel gives
 back (arrow pickup item / the consumed block item). Projectiles and dense objects hit mobs behind their target
-(`hitCollateral`, mobs only). Damage goes through `impactDamage(owner)` so Launch skills apply. Sneak + Launch picks the hotbar slot via `LaunchAbility.findInventoryBlockSlot`.
+(`hitCollateral`, mobs only). Damage goes through `impactDamage(owner)` so Launch skills apply. Sneak + Launch picks the offhand/hotbar slot via `LaunchAbility.findInventoryBlockSlot`; with Catch it also takes
+arrows (`isLaunchableArrow`), which become a projectile-kind object (`LaunchedBlockEntity.createArrowFromInventory`).
+A projectile thrown with no glowing target aims at `LaunchAbility.crosshairPoint` (hitscan, 128 blocks); flight has no gravity.
 The entity type is `noSave`, so anything it carries must be settled synchronously when its owner leaves:
 `LaunchAbility.settleAll` runs from `PlayerListMixin` (logout, before vanilla saves the player), `SERVER_STOPPING` and
 `AFTER_PLAYER_CHANGE_LEVEL`. Modes HELD / LAUNCHED / RETURNING; it runs the same movement
@@ -120,13 +146,17 @@ ammo/energy/shield to the new maxima), `tryUpgrade`/`reset` (from the `SpendSkil
 `client/SkillTreeScreen`), the speed/health attribute modifiers (reconciled every tick; the FOV mixin divides the
 speed one back out) and the Core mastery food-on-kill. `power/Unlock` maps each unlock to a node + level and
 `power/Unlocks.has` just compares levels. Server entry points early-return with `Unlocks.refuseIfLocked`
-("Locked: …"); Launch checks sit inside the shared `findProjectile` / `isPickableMob` and `Unlocks.maxHeld`, so the
+(silent on purpose: a locked key just does nothing); Launch checks sit inside the shared `findProjectile` / `isPickableMob` and `Unlocks.maxHeld`, so the
 client outline agrees. Lowering the Shield and Cancel Launch are never locked. The client checks the same `Unlocks`
 before sending (`ClientAbilityController`, `ClientFormWheel`, `ClientWeaponController`, `ClientLevitation`, which must
 gate itself since it runs the physics). `/jessemod skills` (`command/SkillsCommand`, op level 2) gives points, sets
 levels, maxes and resets; how points are earned in play isn't designed yet, so ask before adding a source. The gametest
 starts with `testLocks` (+ `testSkillTree`), which ends by `set`-ting a kit that unlocks every ability at levels
 matching the old defaults (no stat skills), so the later tests keep base numbers.
+Points can be bought with XP: `SkillManager.buyPoint` (`BuySkillPoint` payload, the screen's Buy button)
+takes `SkillTree.XP_PER_POINT` (160, the XP of levels 0-10) off with `giveExperiencePoints(-n)`, so it costs
+points, not levels. `SkillTree.totalXp` derives the player's XP from level + bar (vanilla's `totalExperience`
+drifts after `/xp set ... levels`).
 
 **Shared logic** used by both the client highlight/prompts and the server checks lives in common code so they
 can't disagree: `LaunchAbility.isLaunchable` / `isPickableMob` / `isPickableProjectile`, `SeizeAbility.isSeizableType` /

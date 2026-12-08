@@ -46,15 +46,15 @@ public final class SkillTree {
 	/** Weapon cooling at this level: emptying the magazine no longer overheats the weapon. */
 	public static final int NO_OVERHEAT_LEVEL = 3;
 	/** Ultimates. Grip: a shot that hits gives its ammo back. */
-	public static final int SHATTER_EXTRA_PELLETS = 15;
+	public static final int SHATTER_EXTRA_PELLETS = 7;
 	public static final double SHATTER_SPREAD_MULTIPLIER = 1.5;
 	/** Spin: four times the magazine (a quarter of the ammo per shot) and twice the fire rate. */
 	public static final float SPIN_AMMO_COST_MULTIPLIER = 0.25f;
 	public static final int SPIN_FIRE_COOLDOWN = 1;
-	/** Pierce: no charge, fires on click, at most once a second. */
+	/** Pierce: no charge, fires on click, at most once a second, and +100% damage. */
 	public static final int PIERCE_FIRE_COOLDOWN = 20;
-	/** Charge: rounds fly and load 6x faster (+500%), blasts are twice as wide, +75% damage. */
-	public static final float CHARGE_SPEED_MULTIPLIER = 6f;
+	public static final float PIERCE_DAMAGE_BONUS = 1.00f;
+	/** Charge: blasts are twice as wide, +75% damage. */
 	public static final float CHARGE_BLAST_RADIUS_MULTIPLIER = 2f;
 	public static final float CHARGE_DAMAGE_BONUS = 0.75f;
 
@@ -64,6 +64,40 @@ public final class SkillTree {
 	/** Extra damage for caught projectiles (on top of the Launch damage bonus). */
 	public static final float[] PROJECTILE_DAMAGE_BONUS = {0.15f, 0.30f, 0.45f};
 	public static final float[] LAUNCH_DAMAGE_BONUS = {0.40f, 0.60f, 0.80f};
+
+	// ---- Buying points with XP -------------------------------------------------------
+
+	/** One ability point costs the XP it takes to go from level 0 to this level. */
+	public static final int XP_LEVELS_PER_POINT = 10;
+	/** That cost in XP points: 160 (7 + 9 + ... + 25). Taken off as points, not levels, so it's cheaper in levels the higher you are. */
+	public static final int XP_PER_POINT = xpBetween(0, XP_LEVELS_PER_POINT);
+
+	/** XP points to go from {@code level} to the next one (vanilla's formula). */
+	public static int xpForLevel(int level) {
+		if (level >= 30) return 112 + (level - 30) * 9;
+		if (level >= 15) return 37 + (level - 15) * 5;
+		return 7 + level * 2;
+	}
+
+	private static int xpBetween(int fromLevel, int toLevel) {
+		int total = 0;
+		for (int level = fromLevel; level < toLevel; level++) total += xpForLevel(level);
+		return total;
+	}
+
+	/**
+	 * All the XP points the player has, from their level and bar. (Vanilla's {@code totalExperience}
+	 * isn't kept in step by commands like {@code /xp set ... levels}, so it isn't used.)
+	 */
+	public static int totalXp(Player player) {
+		return xpBetween(0, player.experienceLevel) + Math.round(player.experienceProgress * xpForLevel(player.experienceLevel));
+	}
+
+	/** Can the player trade XP for another point now? (Enough XP, and the tree isn't already paid for in full.) */
+	public static boolean canBuyPoint(Player player) {
+		SkillData data = data(player);
+		return data.spent() + data.points() < SkillNode.TOTAL_LEVELS && totalXp(player) >= XP_PER_POINT;
+	}
 
 	// ---- Levels -------------------------------------------------------------------
 
@@ -169,6 +203,7 @@ public final class SkillTree {
 	public static float weaponDamageMultiplier(Player player, WeaponForm form) {
 		float bonus = value(player, SkillNode.WEAPON_DAMAGE, WEAPON_DAMAGE_BONUS);
 		if (form == WeaponForm.CHARGE && hasUltimate(player)) bonus += CHARGE_DAMAGE_BONUS;
+		if (form == WeaponForm.PIERCE && hasUltimate(player)) bonus += PIERCE_DAMAGE_BONUS;
 		return 1f + bonus;
 	}
 
@@ -196,11 +231,6 @@ public final class SkillTree {
 
 	public static double spread(Player player, WeaponForm form) {
 		return form == WeaponForm.SHATTER && hasUltimate(player) ? form.spread * SHATTER_SPREAD_MULTIPLIER : form.spread;
-	}
-
-	/** Charge form: how many times faster rounds load and fly (1 without the ultimate). */
-	public static float chargeSpeedMultiplier(Player player) {
-		return hasUltimate(player) ? CHARGE_SPEED_MULTIPLIER : 1f;
 	}
 
 	public static float chargeBlastRadiusMultiplier(Player player) {

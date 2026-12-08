@@ -6,6 +6,7 @@ import com.jesse.jessemod.network.ModPayloads;
 import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.skill.SkillTree;
+import com.jesse.jessemod.soulbound.Soulbound;
 import com.jesse.jessemod.power.WeaponForm;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
@@ -57,6 +58,11 @@ public final class ClientWeaponController {
 		boolean shielded = ShieldAbility.isShielded(player);
 		boolean armed = ServiceWeaponItem.isWeapon(main) && !ClientFormWheel.isOpen()
 				&& mc.gui.screen() == null && !player.isSpectator() && player.isAlive() && !shielded;
+		// Soulbound: someone else's weapon doesn't fire for you (the server refuses too).
+		if (armed && !Soulbound.canUse(player, main)) {
+			if (pendingClicks > 0) Soulbound.refuseIfNotOwner(player, main);
+			armed = false;
+		}
 		// A form this player hasn't unlocked (stack from someone else, /give...) doesn't fire.
 		if (armed && !Unlocks.hasForm(player, ServiceWeaponItem.getForm(main))) {
 			if (pendingClicks > 0) Unlocks.refuseIfLocked(player, Unlock.forForm(ServiceWeaponItem.getForm(main)));
@@ -99,7 +105,7 @@ public final class ClientWeaponController {
 	private static boolean wouldFire(LocalPlayer player, WeaponForm form, int ticks) {
 		if (ServiceWeaponItem.shotsAvailable(player, form, ClientPowerState.ammo, ClientPowerState.overheated) == 0) return false;
 		return form == WeaponForm.PIERCE ? ticks >= form.cooldown
-				: ServiceWeaponItem.chargeRounds(SkillTree.chargeSpeedMultiplier(player), ticks) > 0;
+				: ServiceWeaponItem.chargeRounds(ticks) > 0;
 	}
 
 	public static void reset() {
