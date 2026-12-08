@@ -51,22 +51,30 @@ public final class Targeting {
 		if (primary == null) return result;
 		result.add(primary);
 
+		int extras = max - 1;
+		if (extras <= 0) return result;
 		Vec3 eye = player.getEyePosition();
 		Vec3 look = player.getViewVector(1f);
 		double minCos = Math.cos(Math.toRadians(extraCone));
-		player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(range),
-						e -> e != primary && Hitscan.isTargetable(player, e))
-				.stream()
-				.filter(e -> {
-					Vec3 to = e.getBoundingBox().getCenter().subtract(eye);
-					double dist = to.length();
-					return dist <= range && dist > 0.5 && to.scale(1.0 / dist).dot(look) >= minCos && player.hasLineOfSight(e);
-				})
-				.sorted(Comparator.comparingDouble(e -> -e.getBoundingBox().getCenter().subtract(eye).normalize().dot(look)))
-				.limit(Math.max(0, max - 1))
-				.forEach(result::add);
+		// Best-aimed first; the line-of-sight raycast (the costly part) only runs until enough are found.
+		List<Candidate> inCone = new ArrayList<>();
+		for (LivingEntity e : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(range),
+				e -> e != primary && Hitscan.isTargetable(player, e))) {
+			Vec3 to = e.getBoundingBox().getCenter().subtract(eye);
+			double dist = to.length();
+			if (dist > range || dist <= 0.5) continue;
+			double cos = to.dot(look) / dist;
+			if (cos >= minCos) inCone.add(new Candidate(e, cos));
+		}
+		inCone.sort(Comparator.comparingDouble(c -> -c.cos()));
+		for (Candidate c : inCone) {
+			if (result.size() > extras) break;
+			if (player.hasLineOfSight(c.entity())) result.add(c.entity());
+		}
 		return result;
 	}
+
+	private record Candidate(LivingEntity entity, double cos) {}
 
 	/**
 	 * The living entity closest to the crosshair inside a cone, preferring small
@@ -86,13 +94,12 @@ public final class Targeting {
 			if (dist > range || dist < 0.5) continue;
 			double cos = toTarget.scale(1.0 / dist).dot(look);
 			if (cos < minCos) continue;
-			if (!player.hasLineOfSight(e)) continue;
 			// Angle dominates; distance only breaks near-ties.
 			double score = Math.acos(Math.min(1.0, cos)) + dist * 0.002;
-			if (score < bestScore) {
-				bestScore = score;
-				best = e;
-			}
+			// Line of sight is a raycast: only check mobs that would beat the best so far.
+			if (score >= bestScore || !player.hasLineOfSight(e)) continue;
+			bestScore = score;
+			best = e;
 		}
 		return best;
 	}

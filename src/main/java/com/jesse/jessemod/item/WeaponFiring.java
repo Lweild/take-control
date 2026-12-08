@@ -2,6 +2,7 @@ package com.jesse.jessemod.item;
 
 import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.entity.ChargeRoundEntity;
+import com.jesse.jessemod.network.ModPayloads;
 import com.jesse.jessemod.power.Hitscan;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.PowerManager;
@@ -12,6 +13,7 @@ import com.jesse.jessemod.power.Targeting;
 import com.jesse.jessemod.power.WeaponForm;
 import com.jesse.jessemod.soulbound.Soulbound;
 import com.jesse.jessemod.skill.SkillTree;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
@@ -27,7 +29,9 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -188,6 +192,7 @@ public final class WeaponFiring {
 		Map<Entity, Float> damage = new HashMap<>();
 		Map<Entity, Vec3> headshots = new HashMap<>();
 		int pellets = SkillTree.pellets(player, form);
+		List<Vec3> ends = new ArrayList<>(pellets);
 		for (int i = 0; i < pellets; i++) {
 			Vec3 dir = Hitscan.spread(look, spread, player.getRandom());
 			// Pierce: passes through up to 8 entities and 3 blocks of cover, with no damage falloff.
@@ -197,8 +202,9 @@ public final class WeaponFiring {
 				damage.merge(hit.entity(), baseDamage * falloff(form, hit.distance()) * head, Float::sum);
 				if (hit.headshot()) headshots.putIfAbsent(hit.entity(), hit.point());
 			}
-			shotParticles(level, form, muzzle, result.end());
+			ends.add(result.end());
 		}
+		sendShot(level, form, muzzle, ends);
 		if (form == WeaponForm.SHATTER) {
 			// One muzzle blast per shell, not per pellet.
 			level.sendParticles(ParticleTypes.POOF, muzzle.x, muzzle.y, muzzle.z, 4, 0.05, 0.05, 0.05, 0.03);
@@ -224,38 +230,53 @@ public final class WeaponFiring {
 		return !damage.isEmpty();
 	}
 
-	/** Spin's tracer: small dust in the form's gold. */
-	private static final DustParticleOptions SPIN_TRACER = new DustParticleOptions(WeaponForm.SPIN.color & 0xFFFFFF, 0.6f);
-
 	/**
-	 * Each hitscan form has its own look, so you can tell them apart at a glance:
-	 * Grip electric sparks, Shatter embers with smoke, Spin a thin gold tracer, Pierce a white
-	 * beam ending in blue soul fire. (Charge rounds draw their own trail.)
+	 * How a hitscan shot looks: a {@code trail} particle every {@code step} blocks from the muzzle,
+	 * then {@code impactCount} {@code impact} particles where it ends. One look per form, so you can
+	 * tell them apart at a glance: Grip electric sparks, Shatter embers with smoke, Spin a thin
+	 * gold tracer, Pierce a white beam ending in blue soul fire. (Charge rounds draw their own trail.)
 	 */
-	private static void shotParticles(ServerLevel level, WeaponForm form, Vec3 muzzle, Vec3 end) {
-		switch (form) {
-			case GRIP -> {
-				Hitscan.trail(level, ParticleTypes.ELECTRIC_SPARK, muzzle, end, 1.4);
-				impact(level, ParticleTypes.CRIT, end, 2, 0.1);
-			}
-			case SHATTER -> {
-				Hitscan.trail(level, ParticleTypes.SMALL_FLAME, muzzle, end, 1.8);
-				impact(level, ParticleTypes.SMOKE, end, 2, 0.02);
-			}
-			case SPIN -> {
-				Hitscan.trail(level, SPIN_TRACER, muzzle, end, 1.0);
-				impact(level, ParticleTypes.WAX_ON, end, 2, 0.5);
-			}
-			case PIERCE -> {
-				Hitscan.trail(level, ParticleTypes.END_ROD, muzzle, end, 0.5);
-				impact(level, ParticleTypes.SOUL_FIRE_FLAME, end, 6, 0.04);
-			}
-			default -> {}
-		}
+	public record ShotLook(ParticleOptions trail, double step, ParticleOptions impact, int impactCount, double impactSpeed) {}
+
+	private static final ShotLook GRIP_LOOK = new ShotLook(ParticleTypes.ELECTRIC_SPARK, 1.4, ParticleTypes.CRIT, 2, 0.1);
+	private static final ShotLook SHATTER_LOOK = new ShotLook(ParticleTypes.SMALL_FLAME, 1.8, ParticleTypes.SMOKE, 2, 0.02);
+	/** Spin's tracer: small dust in the form's gold. */
+	private static final ShotLook SPIN_LOOK = new ShotLook(
+			new DustParticleOptions(WeaponForm.SPIN.color & 0xFFFFFF, 0.6f), 1.0, ParticleTypes.WAX_ON, 2, 0.5);
+	private static final ShotLook PIERCE_LOOK = new ShotLook(ParticleTypes.END_ROD, 0.5, ParticleTypes.SOUL_FIRE_FLAME, 6, 0.04);
+
+	/** The look of {@code form}'s shots, or null for Charge (its rounds draw themselves). Both sides. */
+	public static ShotLook shotLook(WeaponForm form) {
+		return switch (form) {
+			case GRIP -> GRIP_LOOK;
+			case SHATTER -> SHATTER_LOOK;
+			case SPIN -> SPIN_LOOK;
+			case PIERCE -> PIERCE_LOOK;
+			default -> null;
+		};
 	}
 
-	private static void impact(ServerLevel level, ParticleOptions particle, Vec3 at, int count, double speed) {
-		level.sendParticles(particle, at.x, at.y, at.z, count, 0.05, 0.05, 0.05, speed);
+	/** Particles are only sent to players this close to them (vanilla's range for non-forced particles). */
+	private static final double SHOT_VIEW_DISTANCE = 32.0;
+
+	/**
+	 * One {@link ModPayloads.Shot} per shot (all of a Shatter shell's pellets together) to each player
+	 * near its path; their client draws the trail and impact. Sending the particles from here instead
+	 * costs a packet per trail point per player: about 40 for one Spin round, 190 for a Pierce beam.
+	 */
+	private static void sendShot(ServerLevel level, WeaponForm form, Vec3 muzzle, List<Vec3> ends) {
+		if (shotLook(form) == null || ends.isEmpty()) return;
+		ModPayloads.Shot shot = new ModPayloads.Shot(form, muzzle, List.copyOf(ends));
+		double rangeSqr = SHOT_VIEW_DISTANCE * SHOT_VIEW_DISTANCE;
+		for (ServerPlayer viewer : level.players()) {
+			if (!ServerPlayNetworking.canSend(viewer, ModPayloads.Shot.TYPE)) continue;
+			for (Vec3 end : ends) {
+				if (Hitscan.distanceSqrToSegment(viewer.position(), muzzle, end) <= rangeSqr) {
+					ServerPlayNetworking.send(viewer, shot);
+					break;
+				}
+			}
+		}
 	}
 
 	/** A burst of sparks on each head hit, and vanilla's arrow "ding" for the shooter only. */

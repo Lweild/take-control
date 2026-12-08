@@ -36,6 +36,7 @@ public final class ModNetworking {
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.BuySkillPoint.TYPE, ModPayloads.BuySkillPoint.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.PowerSync.TYPE, ModPayloads.PowerSync.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.ConfigSync.TYPE, ModPayloads.ConfigSync.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.Shot.TYPE, ModPayloads.Shot.CODEC);
 
 		// Every joining player gets the server's tunable values.
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->

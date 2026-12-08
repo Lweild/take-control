@@ -60,7 +60,7 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
 **Authority split (the key idea).** Minecraft's client owns local player movement, so:
 - Clients send only *intent* packets (`network/ModPayloads`: Trigger, SwitchForm, LaunchGrab/LaunchThrow/CancelLaunch,
   Seize, Evade, Levitate phase). The server re-validates range, energy, ammo, line of sight and does all damage/world changes.
-- The server sends one `PowerSync` (ammo, energy, overheated, held count) only when values change.
+- The server sends one `PowerSync` (ammo, energy, overheated, held count) only when values change, and one `Shot` per hitscan shot.
 - **Evade:** server sets player velocity each tick with `hurtMarked = true` (sends it to the client) until 10 blocks are covered.
   With Sneak held (the client sends the flag in the `Evade` packet) it is a parry instead: `PowerState.parryTicks` window,
   hits cancelled via Fabric `ServerLivingEntityEvents.ALLOW_DAMAGE` and dealt back to the attacker as thorns damage
@@ -107,11 +107,14 @@ owner-only pickup (`setTarget`); `Soulbound.tick` catches it 8 blocks under the 
 removal. Non-owners: `Soulbound.refuseIfNotOwner` in `WeaponFiring.onTrigger`, form switching, and
 `ClientWeaponController`.
 
-**Shot particles:** hitscan forms pick their trail/impact in `WeaponFiring.shotParticles` (one look per form).
+**Shot particles:** hitscan forms pick their trail/impact in `WeaponFiring.shotLook` (one look per form). The server
+sends one `Shot` payload per shot (all pellets) to players within 32 blocks of its path and `client/ShotEffects`
+spawns the particles; never `sendParticles` per trail point (a packet per point per player: ~900/s for Spin).
 Charge rounds draw their own trail client-side; the core line is spawned through `entity/TrailParticles` (a hook the
 client sets, giving long-lived particles with a remover) so it never fades in flight, and
 `ChargeRoundEntity.onClientRemoval` removes it when the round detonates. The trail is drawn from an
-`END_CLIENT_TICK` hook (`ChargeRoundEntity.clientTrailTick`), not the entity's own tick: the user's pack runs Entity
+`END_CLIENT_TICK` hook (`ChargeRoundEntity.clientTrailTick`, over the rounds `JesseModClient` tracks with
+`ClientEntityEvents`, not a scan of every entity), not the entity's own tick: the user's pack runs Entity
 Culling with `tickCulling`, which stops ticking the model-less round ~24 blocks out (the dev client doesn't have it).
 Each call draws from where the last line ended (`trailEnd`) to the round's server-synced position, so jumps leave no gaps.
 
