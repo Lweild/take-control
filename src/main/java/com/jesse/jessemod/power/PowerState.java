@@ -24,6 +24,8 @@ public final class PowerState {
 	public WeaponForm triggerForm = WeaponForm.GRIP;
 	/** Ticks until the weapon may fire again (own timer, so it never blocks right-click aiming). */
 	public int fireCooldown;
+	/** Fractional shots carried between AUTO volleys (for a fire rate that isn't whole shots per cycle). */
+	public float shotCredit;
 
 	/** Entity ids of the Launch objects currently held (at most {@link PowerConfig#LAUNCH_MAX_HELD}). */
 	public final java.util.List<Integer> heldIds = new java.util.ArrayList<>();

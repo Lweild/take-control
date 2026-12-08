@@ -549,14 +549,21 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		// Weapon Mastery: Shatter +7 pellets, Pierce +100% damage, Charge +75% (on top of the shared Firepower bonus).
 		int ultimateLevel = server.computeOnServer(s -> SkillTree.data(player(s)).level(SkillNode.WEAPON_ULTIMATE));
 		server.runCommand("jessemod skills set @a weapon_ultimate 1");
-		check(server.computeOnServer(s -> SkillTree.pellets(player(s), WeaponForm.SHATTER)) == WeaponForm.SHATTER.pellets + 7,
-				"Weapon Mastery should give Shatter 7 more pellets");
+		check(server.computeOnServer(s -> SkillTree.pellets(player(s), WeaponForm.SHATTER)) == WeaponForm.SHATTER.pellets + 4,
+				"Weapon Mastery should give Shatter 4 more pellets");
 		float pierceExtra = server.computeOnServer(s -> SkillTree.weaponDamageMultiplier(player(s), WeaponForm.PIERCE)
 				- SkillTree.weaponDamageMultiplier(player(s), WeaponForm.GRIP));
 		check(Math.abs(pierceExtra - 1.0f) < 1.0E-4f, "Weapon Mastery should give Pierce +100% damage, got +" + pierceExtra);
 		float chargeExtra = server.computeOnServer(s -> SkillTree.weaponDamageMultiplier(player(s), WeaponForm.CHARGE)
 				- SkillTree.weaponDamageMultiplier(player(s), WeaponForm.GRIP));
 		check(Math.abs(chargeExtra - 0.75f) < 1.0E-4f, "Weapon Mastery should give Charge +75% damage, got +" + chargeExtra);
+		// Spin: 2.25x the fire rate and 1.2x damage, multiplying the Firepower bonus.
+		float spinRatio = server.computeOnServer(s -> SkillTree.weaponDamageMultiplier(player(s), WeaponForm.SPIN)
+				/ SkillTree.weaponDamageMultiplier(player(s), WeaponForm.GRIP));
+		check(Math.abs(spinRatio - 1.2f) < 1.0E-4f, "Weapon Mastery should give Spin 1.2x damage, got x" + spinRatio);
+		float spinRate = server.computeOnServer(s -> SkillTree.shotsPerFire(player(s), WeaponForm.SPIN) * 20f
+				/ SkillTree.fireCooldown(player(s), WeaponForm.SPIN));
+		check(Math.abs(spinRate - 2.25f * 20f / WeaponForm.SPIN.cooldown) < 1.0E-4f, "Weapon Mastery should give Spin 2.25x fire rate, got " + spinRate + "/s");
 		server.runCommand("jessemod skills set @a weapon_ultimate " + ultimateLevel);
 
 		// Creative counts as a maxed tree.
@@ -601,7 +608,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.takeScreenshot("jessemod_aiming");
 
 		// Left-click while aiming still fires (vanilla would swallow this click).
-		ctx.waitTicks(16); // Shatter cooldown
+		ctx.waitTicks(WeaponForm.SHATTER.cooldown);
 		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
 		ctx.waitTicks(3);
 		check(ammo() < PowerConfig.MAX_AMMO - 1f, "left-click while aiming should fire, ammo " + ammo());
@@ -611,6 +618,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		// Spin: hold left-click to fire continuously.
 		setForm(ctx, WeaponForm.SPIN);
 		refill();
+		ctx.waitTicks(WeaponForm.SHATTER.cooldown); // the cooldown is shared across forms
 		ctx.getInput().holdMouseFor(GLFW.GLFW_MOUSE_BUTTON_LEFT, 20);
 		ctx.waitTicks(2);
 		check(ammo() < PowerConfig.MAX_AMMO - WeaponForm.SPIN.ammoCost * 5, "holding left-click in Spin should fire repeatedly, ammo " + ammo());
@@ -698,6 +706,17 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.takeScreenshot("jessemod_shot_shatter"); // embers + smoke, muzzle puff
 		ctx.waitTicks(3);
 		check(server.computeOnServer(s -> zombiesNear(s, close, 1.5).isEmpty()), "Shatter at 3 m should one-shot a zombie");
+
+		// ...but not at 10 m: even with every pellet landing, falloff leaves it under a zombie's health.
+		clearArena();
+		refill();
+		Vec3 mid = floorPos(0, 10);
+		spawnZombie(mid);
+		ctx.getInput().lookAt(base.offset(0, 1, 10));
+		ctx.waitTicks(3 + WeaponForm.SHATTER.cooldown);
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> !zombiesNear(s, mid, 1.5).isEmpty()), "Shatter at 10 m should not one-shot a zombie");
 
 		// Pierce one-shots a zombie hiding behind a 1-block-thick wall.
 		clearArena();

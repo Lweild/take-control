@@ -95,7 +95,7 @@ fully maxed tree.** The tree is saved with the player and kept on death.
 | | 2 | Extended Magazine | +20 / 40 / 60% max ammo |
 | | 3 | Firepower | +25 / 50 / 75% weapon damage: every form, Charge's blast included; headshots multiply on top |
 | | 4 | Cooling | +15 / 30 / 45% ammo regen. Level 3 removes overheating: an empty magazine no longer locks the weapon, and you can fire whenever you have the ammo for a full shot |
-| | 5 | Weapon Mastery | **Grip:** a shot that hits gives its ammo back. **Shatter:** +7 pellets (15) and 1.5× the spread. **Spin:** a quarter of the ammo per shot and twice the fire rate. **Pierce:** no charging; fires on click, once per second, +100% damage. **Charge:** 2× the blast radius, +75% damage |
+| | 5 | Weapon Mastery | **Grip:** a shot that hits gives its ammo back. **Shatter:** +4 pellets (12) and 1.5× the spread. **Spin:** 2.25× the fire rate (22.5 shots/s), 1.2× damage (multiplies Firepower) and a quarter of the ammo per shot. **Pierce:** no charging; fires on click, once per second, +100% damage. **Charge:** 2× the blast radius, +75% damage |
 | Offensive | 1 | Seize | Unlocks Seize on enemies at or below 10 / 20 / 30% health |
 | | 2 | Efficient Launch | Launch costs 10 / 20 / 30% less energy |
 | | 3 | Catch | Launch catches projectiles (arrows, fireballs, wind charges, shulker bullets...); thrown back, they hit 15 / 30 / 45% harder. Caught fireballs never explode |
@@ -130,13 +130,13 @@ levitation ends. A smaller ammo or energy pool clamps what you have.
 ## How it works
 
 **Ammo (Service Weapon)**: one shared pool of 100 (more with Extended Magazine). Each form spends it
-differently (Grip 8, Shatter 22, Spin 3.2/shot, Pierce 50, Charge 33.3/round). It refills on its own
+differently (Grip 8, Shatter 25, Spin 3.2/shot, Pierce 50, Charge 33.3/round). It refills on its own
 about a second after you stop firing. Emptying it **overheats** the weapon: you can't
 fire again until it refills to full (Cooling 3 removes this).
 
 **HUD**:
 - **Ammo** is a segmented half-ring hugging the bottom of the crosshair, with one segment per
-  shot a full magazine gives in the current form (Grip 13, Shatter 5, Spin 32, Pierce 2,
+  shot a full magazine gives in the current form (Grip 13, Shatter 4, Spin 32, Pierce 2,
   Charge 3 with the base magazine). Lit segments are exactly the shots you can fire right now; the
   next segment fills dimly as ammo regenerates. While overheated the ring refills in red and
   "OVERHEATED" shows above the crosshair. With more than 48 shots per magazine (Spin with its
@@ -159,7 +159,7 @@ Launch and Light Step lower their costs.
 | Form | Damage | Behaviour |
 |---|---|---|
 | Grip | 6 | Accurate semi-auto hitscan (~30 dmg/s held) |
-| Shatter | 8 × 4 | Close-range pellet blast, summed per target. One-shots a zombie at ~3 m; falls off past 5 m |
+| Shatter | 8 × 4 | Close-range pellet blast, summed per target. One shell a second. One-shots a zombie at ~3 m; falls off past 4 m to 20% at its 16-block range (no one-shot at 10 m) |
 | Spin | 1.5 | Full-auto while held. Lowest damage per hit and per second (~15 dmg/s) |
 | Pierce | 24 | Charge ~1 s. 2 shots per full magazine. One-shots a zombie, passes through enemies and up to 3 blocks of cover, no falloff |
 | Charge | 10 + blast | Each ~0.6 s of charge loads a homing explosive round (max 3). 3 rounds per magazine, so one fully charged shot uses all your ammo. The blast grows with the charge: **3 / 7 / 11-block radius** when you fire 1 / 2 / 3 rounds (every round of a full shot blasts 11 blocks). Blast damage 24 at the centre, down to 6 at the edge, less through cover. Never breaks blocks or hurts you, your allies or dropped loot |

@@ -224,7 +224,7 @@
 	"skill.jessemod.weapon_ultimate": "Weapon Mastery",
 	"skill.jessemod.weapon_ultimate.desc.1": "Grip: a shot that hits gives its ammo back",
 	"skill.jessemod.weapon_ultimate.desc.2": "Shatter: +%s pellets and a wider spread",
-	"skill.jessemod.weapon_ultimate.desc.3": "Spin: a quarter of the ammo per shot, twice the fire rate",
+	"skill.jessemod.weapon_ultimate.desc.3": "Spin: %sx fire rate, %sx damage, a quarter of the ammo per shot",
 	"skill.jessemod.weapon_ultimate.desc.4": "Pierce: no charging, fires on click (once every %s s), +%s%% damage",
 	"skill.jessemod.weapon_ultimate.desc.5": "Charge: %sx blast radius, +%s%% damage",
 	"skill.jessemod.seize": "Seize",

@@ -479,7 +479,7 @@ public class SkillTreeScreen extends Screen {
 			case WEAPON_ULTIMATE -> List.of(
 					line(node, 1),
 					line(node, 2, SkillTree.SHATTER_EXTRA_PELLETS),
-					line(node, 3),
+					line(node, 3, number(SkillTree.SPIN_FIRE_RATE_MULTIPLIER), number(SkillTree.SPIN_DAMAGE_MULTIPLIER)),
 					line(node, 4, number(SkillTree.PIERCE_FIRE_COOLDOWN / 20f), pct(SkillTree.PIERCE_DAMAGE_BONUS)),
 					line(node, 5, number(SkillTree.CHARGE_BLAST_RADIUS_MULTIPLIER), pct(SkillTree.CHARGE_DAMAGE_BONUS)));
 			case SEIZE -> desc(node, pct(SkillTree.SEIZE_HEALTH_FRACTION[i]));

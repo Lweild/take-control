@@ -15,7 +15,8 @@ import net.minecraft.util.StringRepresentable;
  */
 public enum WeaponForm implements StringRepresentable {
 	// Damage notes (a zombie has 20 HP and 2 armor, so a one-shot needs ~20.4+):
-	//  - Shatter: 8 x 4 = 32 when every pellet lands (all do at ~3 m), falling off past 5 m.
+	//  - Shatter: 8 x 4 = 32 when every pellet lands (all do at ~3 m), falling off past 4 m to 20% at 16 m
+//    (no zombie one-shot at 10 m). 1 shell/s, 4 per magazine: strong burst, modest sustain.
 	//  - Spin: lowest per hit AND per second (1.5 x 10 shots/s = 15 DPS; Grip is 30).
 	//  - Pierce: 24 through enemies and up to 3 blocks of cover, no falloff. 2 shots per full magazine.
 	//  - Charge: 10 direct + a blast per round (3 / 7 / 11-block radius for a 1 / 2 / 3-round shot). 3 rounds per magazine, so one fully
@@ -23,7 +24,7 @@ public enum WeaponForm implements StringRepresentable {
 	// Ammo cost and damage are the defaults; players can change them in the config (Mod Menu).
 	//       id         mode               ammo       dmg   cooldown range spread pellets color
 	GRIP   ("grip",    FireMode.SEMI,      8f,        6.0f,  4,      48,   0.010, 1,      0xFFFFB347),
-	SHATTER("shatter", FireMode.SEMI,      22f,       4.0f,  16,     22,   0.080, 8,      0xFFFF7A3D),
+	SHATTER("shatter", FireMode.SEMI,      25f,       4.0f,  20,     16,   0.080, 8,      0xFFFF7A3D),
 	SPIN   ("spin",    FireMode.AUTO,      3.2f,      1.5f,  2,      40,   0.035, 1,      0xFFFFD966),
 	PIERCE ("pierce",  FireMode.CHARGED,   50f,       24f,   18,     96,   0.0,   1,      0xFF8FE3FF),
 	CHARGE ("charge",  FireMode.CHARGED,   100f / 3f, 10f,   8,      64,   0.0,   1,      0xFFFF5533);

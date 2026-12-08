@@ -26,8 +26,8 @@ public final class PowerConfig {
 	/** Field-of-view multiplier while aiming (smaller = more zoom). */
 	public static float AIM_FOV_MULTIPLIER = 0.8f;
 	/** Shatter does full damage up to this distance, then falls off toward {@link #SHATTER_MIN_FALLOFF} at max range. */
-	public static double SHATTER_FULL_DAMAGE_RANGE = 5.0;
-	public static final float SHATTER_MIN_FALLOFF = 0.3f;
+	public static double SHATTER_FULL_DAMAGE_RANGE = 4.0;
+	public static final float SHATTER_MIN_FALLOFF = 0.2f;
 	/** Hitscan forms (Grip, Shatter, Spin, Pierce) deal this much more on a headshot. Charge rounds don't. */
 	public static float HEADSHOT_MULTIPLIER = 1.5f;
 	/** The head zone starts this far below the eyes, as a share of the mob's height (min 0.2 blocks). */

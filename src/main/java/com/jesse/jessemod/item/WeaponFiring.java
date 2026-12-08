@@ -41,8 +41,8 @@ import java.util.Map;
  * Aiming (right-click, i.e. "using" the item) tightens the spread.
  * <p>
  * Weapon skills change the numbers (damage, ammo, overheating) and, with the ultimate, some
- * behaviour: Grip refunds a shot that hits, Shatter fires 15 more pellets, Spin fires twice as
- * fast for a quarter of the ammo, Pierce fires on click (once a second), and Charge rounds load,
+ * behaviour: Grip refunds a shot that hits, Shatter fires more pellets, Spin fires 2.25x as
+ * fast and 1.2x as hard for a quarter of the ammo, Pierce fires on click (once a second), and Charge rounds load,
  * fly and blast bigger (see {@link SkillTree}).
  */
 public final class WeaponFiring {
@@ -126,7 +126,11 @@ public final class WeaponFiring {
 	private static void tryFireAuto(ServerLevel level, ServerPlayer player, PowerState state, WeaponForm form) {
 		if (state.fireCooldown > 0) return;
 		state.fireCooldown = SkillTree.fireCooldown(player, form);
-		if (PowerManager.trySpendAmmo(player, state, SkillTree.ammoCost(player, form))) {
+		state.shotCredit += SkillTree.shotsPerFire(player, form);
+		int shots = (int) state.shotCredit;
+		state.shotCredit -= shots;
+		for (int i = 0; i < shots; i++) {
+			if (!PowerManager.trySpendAmmo(player, state, SkillTree.ammoCost(player, form))) break;
 			fireHitscan(level, player, form);
 		}
 	}

@@ -46,11 +46,15 @@ public final class SkillTree {
 	/** Weapon cooling at this level: emptying the magazine no longer overheats the weapon. */
 	public static final int NO_OVERHEAT_LEVEL = 3;
 	/** Ultimates. Grip: a shot that hits gives its ammo back. */
-	public static final int SHATTER_EXTRA_PELLETS = 7;
+	public static final int SHATTER_EXTRA_PELLETS = 4;
 	public static final double SHATTER_SPREAD_MULTIPLIER = 1.5;
-	/** Spin: four times the magazine (a quarter of the ammo per shot) and twice the fire rate. */
+	/**
+	 * Spin: four times the magazine (a quarter of the ammo per shot), 2.25x the fire rate
+	 * (22.5 shots a second) and 1.2x damage (on top of Weapon Damage, not added to it).
+	 */
 	public static final float SPIN_AMMO_COST_MULTIPLIER = 0.25f;
-	public static final int SPIN_FIRE_COOLDOWN = 1;
+	public static final float SPIN_FIRE_RATE_MULTIPLIER = 2.25f;
+	public static final float SPIN_DAMAGE_MULTIPLIER = 1.2f;
 	/** Pierce: no charge, fires on click, at most once a second, and +100% damage. */
 	public static final int PIERCE_FIRE_COOLDOWN = 20;
 	public static final float PIERCE_DAMAGE_BONUS = 1.00f;
@@ -204,7 +208,9 @@ public final class SkillTree {
 		float bonus = value(player, SkillNode.WEAPON_DAMAGE, WEAPON_DAMAGE_BONUS);
 		if (form == WeaponForm.CHARGE && hasUltimate(player)) bonus += CHARGE_DAMAGE_BONUS;
 		if (form == WeaponForm.PIERCE && hasUltimate(player)) bonus += PIERCE_DAMAGE_BONUS;
-		return 1f + bonus;
+		float multiplier = 1f + bonus;
+		if (form == WeaponForm.SPIN && hasUltimate(player)) multiplier *= SPIN_DAMAGE_MULTIPLIER;
+		return multiplier;
 	}
 
 	public static float ammoCost(Player player, WeaponForm form) {
@@ -218,11 +224,17 @@ public final class SkillTree {
 
 	/** Ticks between shots for SEMI / AUTO fire (see {@link #fireMode}). */
 	public static int fireCooldown(Player player, WeaponForm form) {
-		if (hasUltimate(player)) {
-			if (form == WeaponForm.SPIN) return SPIN_FIRE_COOLDOWN;
-			if (form == WeaponForm.PIERCE) return PIERCE_FIRE_COOLDOWN;
-		}
+		if (form == WeaponForm.PIERCE && hasUltimate(player)) return PIERCE_FIRE_COOLDOWN;
 		return form.cooldown;
+	}
+
+	/**
+	 * Shots fired each time the cooldown comes round, on average. Spin's base rate is already one
+	 * shot every 2 ticks, and a tick is the finest step there is, so its mastery fires several at
+	 * once instead; a fraction carries over (2.25 = 2, 2, 2, 3...), see {@code PowerState.shotCredit}.
+	 */
+	public static float shotsPerFire(Player player, WeaponForm form) {
+		return form == WeaponForm.SPIN && hasUltimate(player) ? SPIN_FIRE_RATE_MULTIPLIER : 1;
 	}
 
 	public static int pellets(Player player, WeaponForm form) {
