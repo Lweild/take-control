@@ -61,7 +61,9 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
 - Clients send only *intent* packets (`network/ModPayloads`: Trigger, SwitchForm, LaunchGrab/LaunchThrow/CancelLaunch,
   Seize, Evade, Levitate phase). The server re-validates range, energy, ammo, line of sight and does all damage/world changes.
 - The server sends one `PowerSync` (ammo, energy, overheated, held count) only when values change, and one `Shot` per hitscan shot.
-- **Evade:** server sets player velocity each tick with `hurtMarked = true` (sends it to the client) until 10 blocks are covered.
+- **Evade:** server sets player velocity each tick with `hurtMarked = true` (sends it to the client). A tap covers
+  `PowerConfig.EVADE_TAP_DISTANCE`; while the key is held the server tops the dash up a step a tick (`EvadeAbility.extendDash`,
+  out of `PowerState.dashExtra`) up to `SkillTree.evadeDistance`, until the client's `EvadeRelease` packet. Cost is flat.
   With Sneak held (the client sends the flag in the `Evade` packet) it is a parry instead: `PowerState.parryTicks` window,
   hits cancelled via Fabric `ServerLivingEntityEvents.ALLOW_DAMAGE` and dealt back to the attacker as thorns damage
   (thorns passes a parry, so two parrying players can't loop), projectiles bounced via vanilla's `Entity.deflection`
@@ -171,7 +173,7 @@ matching the old defaults (no stat skills), so the later tests keep base numbers
 **Mastery** opens once the tree is maxed (`SkillData.isTreeMaxed`, or creative: `SkillTree.masteryOpen`). `SkillData`
 also holds per-node mastery levels, unspent mastery points and kill progress; `SkillTree.masteryCap(node)` (points =
 percent of the level 3 bonus, so 2x it; +1 heart / +1 durability for Vitality / Shield; Stasis Field stops at 95%;
-Evade has none yet) and the private `mastered(...)` add it into every query, and only while that node is maxed (creative
+Evade: +1 block a point) and the private `mastered(...)` add it into every query, and only while that node is maxed (creative
 uses its real mastery, not a maxed one). Points: `SkillManager.buyMasteryPoint` (300 XP) and `onDeath` (50 hostile
 kills). The `SpendSkillPoint` / `BuySkillPoint` payloads carry a `mastery` flag; reset refunds mastery into points.
 Points can be bought with XP: `SkillManager.buyPoint` (`BuySkillPoint` payload, the screen's Buy button)

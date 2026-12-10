@@ -31,6 +31,7 @@ public final class ModNetworking {
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.Trigger.TYPE, ModPayloads.Trigger.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.Shield.TYPE, ModPayloads.Shield.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.Recall.TYPE, ModPayloads.Recall.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.EvadeRelease.TYPE, ModPayloads.EvadeRelease.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.SpendSkillPoint.TYPE, ModPayloads.SpendSkillPoint.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.ResetSkills.TYPE, ModPayloads.ResetSkills.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.BuySkillPoint.TYPE, ModPayloads.BuySkillPoint.CODEC);
@@ -61,6 +62,8 @@ public final class ModNetworking {
 				(payload, ctx) -> SeizeAbility.trySeize(ctx.player(), payload.entityId()));
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.Evade.TYPE,
 				(payload, ctx) -> EvadeAbility.tryEvade(ctx.player(), payload.dirX(), payload.dirZ(), payload.parry()));
+		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.EvadeRelease.TYPE,
+				(payload, ctx) -> EvadeAbility.release(ctx.player()));
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.Recall.TYPE,
 				(payload, ctx) -> Soulbound.recall(ctx.player()));
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.Shield.TYPE,

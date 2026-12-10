@@ -542,6 +542,7 @@ public class SkillTreeScreen extends Screen {
 		} else if (!data.canUpgrade(node)) {
 			lines.add(Component.translatable(node == SkillNode.CORE_HEALTH ? "screen.jessemod.skill_tree.mastery_click_heart"
 					: node == SkillNode.SHIELD ? "screen.jessemod.skill_tree.mastery_click_durability"
+					: node == SkillNode.EVADE ? "screen.jessemod.skill_tree.mastery_click_block"
 					: "screen.jessemod.skill_tree.mastery_click").withColor(COLOR_MASTERY & 0xFFFFFF));
 		}
 	}
@@ -563,6 +564,8 @@ public class SkillTreeScreen extends Screen {
 					pct(mastered(new float[] {SkillTree.MASTERY_MAX_ENERGY_BONUS}, mastery)),
 					pct(mastered(new float[] {SkillTree.MASTERY_SPEED_BONUS}, mastery)),
 					pct(mastered(new float[] {SkillTree.MASTERY_ENERGY_REGEN_BONUS}, mastery))));
+			case EVADE -> desc(node, number(SkillTree.EVADE_DISTANCE[SkillTree.EVADE_DISTANCE.length - 1] + mastery),
+					number(PowerConfig.EVADE_TAP_DISTANCE));
 			case EVADE_MASTERY -> desc(node, pct(mastered(SkillTree.EVADE_COST_DISCOUNT, mastery)),
 					pct(mastered(SkillTree.EVADE_AMMO_BACK, mastery)));
 			case PROJECTILE_SLOW -> desc(node, pct(Math.min(
@@ -592,7 +595,8 @@ public class SkillTreeScreen extends Screen {
 					line(node, 1),
 					line(node, 2, pct(SkillTree.MASTERY_MAX_ENERGY_BONUS), pct(SkillTree.MASTERY_SPEED_BONUS),
 							pct(SkillTree.MASTERY_ENERGY_REGEN_BONUS)));
-			case EVADE -> desc(node, number(SkillTree.EVADE_DISTANCE[i]));
+			case EVADE -> desc(node, number(SkillTree.EVADE_DISTANCE[i]),
+					number(Math.min(PowerConfig.EVADE_TAP_DISTANCE, SkillTree.EVADE_DISTANCE[i])));
 			case EVADE_MASTERY -> desc(node, pct(SkillTree.EVADE_COST_DISCOUNT[i]), pct(SkillTree.EVADE_AMMO_BACK[i]));
 			case PROJECTILE_SLOW -> desc(node, pct(SkillTree.PROJECTILE_SLOW[i]));
 			case SHIELD -> desc(node, number(SkillTree.SHIELD_DURABILITY[i]));

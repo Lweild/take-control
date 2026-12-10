@@ -39,6 +39,10 @@ public final class PowerState {
 	public boolean parryLanded;
 	/** Blocks of dash still to travel; > 0 while dashing. */
 	public double dashRemaining;
+	/** Blocks the dash may still grow by while the key is held (up to the player's Evade distance). */
+	public double dashExtra;
+	/** The Evade key is still down (until the client's {@code EvadeRelease}): the dash keeps going. */
+	public boolean dashHeld;
 	/** The dash just finished: send one "stop" velocity so it ends crisply. */
 	public boolean dashStopPending;
 	public double dashX;

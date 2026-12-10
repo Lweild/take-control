@@ -97,6 +97,8 @@ public final class PowerConfig {
 	public static int EVADE_COOLDOWN = 14;
 	/** Blocks per tick during the dash: 10 blocks takes 4 ticks (a fifth of a second). */
 	public static final double EVADE_SPEED = 2.5;
+	/** A tap of the Evade key dashes this far (or the player's whole Evade distance, if that's shorter). */
+	public static final double EVADE_TAP_DISTANCE = 4.0;
 	/** How long a parry blocks hits (0.4 s). */
 	public static int PARRY_WINDOW_TICKS = 8;
 

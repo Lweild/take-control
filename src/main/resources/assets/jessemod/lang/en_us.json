@@ -206,6 +206,7 @@
 	"screen.jessemod.skill_tree.mastery_click": "Click to spend 1 mastery point: +1%",
 	"screen.jessemod.skill_tree.mastery_click_heart": "Click to spend 1 mastery point: +1 heart",
 	"screen.jessemod.skill_tree.mastery_click_durability": "Click to spend 1 mastery point: +1 durability",
+	"screen.jessemod.skill_tree.mastery_click_block": "Click to spend 1 mastery point: +1 block",
 
 	"skill_branch.jessemod.core": "Core",
 	"skill_branch.jessemod.defensive": "Defensive",
@@ -224,7 +225,7 @@
 	"skill.jessemod.core_mastery.desc.1": "Killing a hostile mob restores a shank of food",
 	"skill.jessemod.core_mastery.desc.2": "+%s%% max energy, +%s%% movement speed, +%s%% energy regen",
 	"skill.jessemod.evade": "Evade",
-	"skill.jessemod.evade.desc": "Unlocks Evade: dash %s blocks",
+	"skill.jessemod.evade.desc": "Unlocks Evade: hold to dash up to %s blocks (a tap: %s)",
 	"skill.jessemod.evade_mastery": "Light Step",
 	"skill.jessemod.evade_mastery.desc": "Evade and parry cost %s%% less energy; each gives back %s%% of your max ammo",
 	"skill.jessemod.projectile_slow": "Stasis Field",
