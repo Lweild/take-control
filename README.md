@@ -24,7 +24,7 @@ prompts always show your real key.
 | Add to Launch | Right-click (while holding) | Pick up another outlined projectile / weakened mob / block, up to 3 objects (needs Launch Mastery); Sneak + right-click takes one from the inventory instead. (Right-click only does this while you're holding something; otherwise it aims as normal) |
 | Cancel Launch | `V` | World blocks fly back and are placed where they came from (or just above, if that spot is now taken). Inventory blocks fly back into your inventory. Arrows drop as an arrow item (if they could have been picked up); other projectiles vanish. Bodies vanish: the mob is already dead. Energy is refunded |
 | Seize | `G` | Take control of the weakened enemy under the crosshair (a `[G] Seize …` prompt appears when it's possible) |
-| Evade | `Left Alt` | Dash 4 / 7 / 10 blocks (Evade skill level), 2.5 blocks a tick (10 blocks in a fifth of a second), toward the held movement keys, or forward if none (walls stop it early). Works on the ground, mid-air, while levitating and while holding Launch objects. **Sneak + Evade parries instead** (needs Defensive Mastery): no dash, and for 0.4 s every hit from a mob or player is blocked and **dealt back to the attacker** (melee attackers also get knocked back) and projectiles fly back the way they came. A parry costs half an Evade, plus the other half only if it actually blocks something. Same cooldown as a dash |
+| Evade | `Left Alt` | Dash 2.5 blocks a tick toward the held movement keys. **Tap** for a short 4-block dash; **hold** and it keeps going until you let go, up to 4 / 7 / 10 blocks (Evade skill level; 10 blocks takes a fifth of a second; +1 block per mastery point). Same energy however far you go. With no movement keys held it goes forward (walls stop it early). Works on the ground, mid-air, while levitating and while holding Launch objects. **Sneak + Evade parries instead** (needs Defensive Mastery): no dash, and for 0.4 s every hit from a mob or player is blocked and **dealt back to the attacker** (melee attackers also get knocked back) and projectiles fly back the way they came. A parry costs half an Evade, plus the other half only if it actually blocks something. Same cooldown as a dash |
 | Shield | `H` | Raise a bubble that absorbs **all** damage from every direction (only `/kill` and the void get through) until its durability (25 / 35 / 45 by Shield skill level) runs out. A hit bigger than what's left breaks it, but none of that hit reaches you. Press again to lower it: you get back the share of the 30 energy that the durability left is worth (e.g. half left = 15 back); a broken shield refunds nothing. It's a purely defensive stance: while it's up you **can't use items** (eat, drink, aim or fire the weapon, place blocks, throw things...), **Launch, Seize or melee**, but you can still move, mine, open doors and chests, levitate and evade. Launch objects you were already holding stay up and can be thrown once the shield drops (or put back with Cancel Launch). **Sneak + Shield raises a light shield** instead: same 30 energy, only 20% of the durability (9 at Shield 3), but **none of the restrictions** (fire, use items, Launch, Seize and melee as normal) and **no refund** when you lower it |
 | Levitate | Double-press `Space` | (Needs Defensive Mastery.) In mid-air, press jump a second time and **keep holding** to rise (up to 10 blocks, 10 blocks/s). Release to hover at that height (up to 10 s). Press jump while hovering to come down early. Afterwards you drift down (6 blocks/s); **press Space while descending** to switch between the slow drift and a normal-speed fall. No fall damage either way. Free; you must land before using it again |
 | Ground Slam | `C` | (Needs Defensive Mastery.) While levitating (rising, hovering or descending), dive at what's under the crosshair: an enemy, the ground or water, or the top of a low step (aim at a taller wall or hillside and you land at its foot; aim further than 48 blocks and you dive 48 blocks along your aim, then drop; aim at the sky and you go straight down). While levitating, an **orange ring shows where a slam would land** and how far its blast reaches; if terrain is in the way, the dive stops there and drops, and the ring shows that spot. Getting caught on vines or ladders ends the dive with no blast. Landing hits every enemy within 4 blocks for the same damage as one Charge round's blast (24 at the centre, a quarter at the edge; Weapon Damage and Weapon Mastery raise it like they raise Charge), and knocks them away. Costs 20 energy; no fall damage. Seized allies are spared |
@@ -90,7 +90,7 @@ fully maxed tree.** The tree is saved with the player and kept on death.
 | | 3 | Flow | +15 / 30 / 45% energy regen |
 | | 4 | Vitality | +3 / 6 / 10 hearts |
 | | 5 | Core Mastery | Killing a hostile mob restores a shank of food; +25% max energy, +20% speed, +15% energy regen |
-| Defensive | 1 | Evade | Unlocks Evade: a 4 / 7 / 10-block dash |
+| Defensive | 1 | Evade | Unlocks Evade: a dash of up to 4 / 7 / 10 blocks with the key held (a tap goes 4) |
 | | 2 | Light Step | Evade and parry cost 10 / 20 / 30% less energy; each one gives back 3 / 6 / 10% of your max ammo (it doesn't end an overheat) |
 | | 3 | Stasis Field | Projectiles flying at you slow down by 20 / 40 / 60% within 8 blocks. Arrows keep their full damage |
 | | 4 | Shield | Unlocks the Shield: 25 / 35 / 45 durability |
@@ -125,6 +125,7 @@ mastery point to raise its level 3 bonus by **1%** (Vitality: +1 heart, Shield: 
 | Flow | +45% energy regen | +90% (45) |
 | Vitality | +10 hearts | +20 hearts (10) |
 | Core Mastery | +25% energy, +20% speed, +15% regen | +50%, +40%, +30% (25; each bonus stops at its own max) |
+| Evade | 10-block dash | 20 blocks (10; +1 block a point) |
 | Light Step | 30% cheaper Evade, 10% ammo back | 60%, 20% (30; the ammo back stops at 20%) |
 | Stasis Field | 60% slower projectiles | 95% (35; capped there so projectiles never freeze) |
 | Shield | 45 durability | 90 (45) |
@@ -136,7 +137,7 @@ mastery point to raise its level 3 bonus by **1%** (Vitality: +1 heart, Shield: 
 | Catch | +45% projectile damage | +90% (45) |
 | Heavy Launch | +80% Launch damage | +160% (80) |
 
-Evade's distance gets its own mastery later. A mastery bonus only counts while its skill is maxed.
+A mastery bonus only counts while its skill is maxed.
 **Reset tree** also gives every spent mastery point back (kept for when the tree is maxed again).
 
 ### Commands

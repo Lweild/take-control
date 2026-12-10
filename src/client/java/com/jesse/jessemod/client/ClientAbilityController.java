@@ -48,6 +48,8 @@ public final class ClientAbilityController {
 	private static LivingEntity seizeCandidate;
 	private static boolean seizeReady;
 	private static int pendingAddClicks;
+	/** A dash was sent and its key hasn't been let go yet (the server keeps the dash going until we say so). */
+	private static boolean evadeHeld;
 
 	/** The block Launch would grab right now (outlined in the world), or null. */
 	public static BlockPos highlightedBlock() {
@@ -107,6 +109,7 @@ public final class ClientAbilityController {
 			glowTargets = List.of();
 			seizeCandidate = null;
 			pendingAddClicks = 0;
+			evadeHeld = false;
 			return;
 		}
 		updateTargets(mc, player, level);
@@ -293,12 +296,18 @@ public final class ClientAbilityController {
 			ClientPlayNetworking.send(new ModPayloads.Shield(mc.options.keyShift.isDown())); // the key, like the parry: the sneak flag lags
 		}
 
+		// Let go of Evade: the dash stops growing (checked before new presses, so a tap is press then release).
+		if (evadeHeld && !ModKeyMappings.EVADE.isDown()) {
+			evadeHeld = false;
+			ClientPlayNetworking.send(new ModPayloads.EvadeRelease());
+		}
 		while (ModKeyMappings.EVADE.consumeClick()) {
 			Vec3 dir = movementDirection(player);
 			// Sneak + Evade = parry (read here: the server's sneak flag can lag a tick behind the key).
 			boolean parry = mc.options.keyShift.isDown();
 			if (Unlocks.refuseIfLocked(player, parry ? Unlock.PARRY : Unlock.EVADE)) continue;
 			ClientPlayNetworking.send(new ModPayloads.Evade((float) dir.x, (float) dir.z, parry));
+			if (!parry) evadeHeld = true;
 		}
 	}
 

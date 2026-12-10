@@ -94,6 +94,7 @@ public final class SkillTree {
 			case CORE_HEALTH -> lastOf(HEALTH_BONUS_HEARTS); // +1 heart a point
 			case CORE_MASTERY -> Math.max(percentPoints(MASTERY_MAX_ENERGY_BONUS),
 					Math.max(percentPoints(MASTERY_SPEED_BONUS), percentPoints(MASTERY_ENERGY_REGEN_BONUS)));
+			case EVADE -> (int) Math.round(lastOf(EVADE_DISTANCE)); // +1 block a point
 			case EVADE_MASTERY -> Math.max(percentCap(EVADE_COST_DISCOUNT), percentCap(EVADE_AMMO_BACK));
 			case PROJECTILE_SLOW -> Math.round((PROJECTILE_SLOW_MAX - lastOf(PROJECTILE_SLOW)) / MASTERY_STEP);
 			case SHIELD -> Math.round(lastOf(SHIELD_DURABILITY)); // +1 durability a point
@@ -104,7 +105,7 @@ public final class SkillTree {
 			case LAUNCH_EFFICIENCY -> percentCap(LAUNCH_COST_DISCOUNT);
 			case LAUNCH_PROJECTILES -> percentCap(PROJECTILE_DAMAGE_BONUS);
 			case LAUNCH_POWER -> percentCap(LAUNCH_DAMAGE_BONUS);
-			// Evade's distance gets its own mastery later; the rest have none.
+			// The rest have none.
 			default -> 0;
 		};
 	}
@@ -123,6 +124,10 @@ public final class SkillTree {
 	}
 
 	private static int lastOf(int[] table) {
+		return table[table.length - 1];
+	}
+
+	private static double lastOf(double[] table) {
 		return table[table.length - 1];
 	}
 
@@ -257,10 +262,10 @@ public final class SkillTree {
 
 	// ---- Defensive ----------------------------------------------------------------
 
-	/** Dash length in blocks (0 while Evade is locked). */
+	/** Longest dash in blocks, with the key held all the way (0 while Evade is locked). Mastery adds a block a point. */
 	public static double evadeDistance(Player player) {
 		int level = level(player, SkillNode.EVADE);
-		return level <= 0 ? 0.0 : EVADE_DISTANCE[Math.min(level, EVADE_DISTANCE.length) - 1];
+		return level <= 0 ? 0.0 : EVADE_DISTANCE[Math.min(level, EVADE_DISTANCE.length) - 1] + mastery(player, SkillNode.EVADE);
 	}
 
 	/** Energy for a dash (a parry costs half of it up front, half when it blocks). */

@@ -143,6 +143,17 @@ public final class ModPayloads {
 		}
 	}
 
+	/** Evade key released: the dash stops growing (a dash keeps going while the key is held). */
+	public record EvadeRelease() implements CustomPacketPayload {
+		public static final Type<EvadeRelease> TYPE = payloadType("evade_release");
+		public static final StreamCodec<RegistryFriendlyByteBuf, EvadeRelease> CODEC = StreamCodec.unit(new EvadeRelease());
+
+		@Override
+		public Type<EvadeRelease> type() {
+			return TYPE;
+		}
+	}
+
 	/** Recall key: bring the soulbound weapon back if it isn't in the inventory. */
 	public record Recall() implements CustomPacketPayload {
 		public static final Type<Recall> TYPE = payloadType("recall");

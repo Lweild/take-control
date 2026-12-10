@@ -493,8 +493,9 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(SkillNode.CORE_HEALTH.ordinal(), true)));
 		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(SkillNode.EVADE.ordinal(), true)));
 		ctx.waitTicks(3);
-		check(skills().mastery(SkillNode.CORE_ENERGY) == 2 && skills().masteryPoints() == 1, "two mastery points should go into Reservoir, " + skills());
-		check(skills().mastery(SkillNode.EVADE) == 0, "Evade has no mastery yet");
+		check(skills().mastery(SkillNode.CORE_ENERGY) == 2 && skills().masteryPoints() == 0, "two mastery points should go into Reservoir, " + skills());
+		check(skills().mastery(SkillNode.EVADE) == 1, "a mastery point should go into Evade, " + skills());
+		check(near((float) (double) server.computeOnServer(s -> SkillTree.evadeDistance(player(s))), 11f), "Evade mastery 1 should add a block");
 		// Reservoir 75% + 2% and Core Mastery 25%: 202 max energy.
 		float maxEnergy = server.computeOnServer(s -> SkillTree.maxEnergy(player(s)));
 		check(Math.abs(maxEnergy - 202f) < 0.01f, "Reservoir mastery 2 should give 202 max energy, got " + maxEnergy);
@@ -508,7 +509,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 		// Caps: twice level 3 (Catch 45% -> 90%), Stasis Field stops at 95%, Light Step raises both its bonuses.
 		check(SkillTree.masteryCap(SkillNode.LAUNCH_PROJECTILES) == 45 && SkillTree.masteryCap(SkillNode.CORE_HEALTH) == 10
-				&& SkillTree.masteryCap(SkillNode.SHIELD) == 45 && SkillTree.masteryCap(SkillNode.EVADE) == 0, "unexpected mastery caps");
+				&& SkillTree.masteryCap(SkillNode.SHIELD) == 45 && SkillTree.masteryCap(SkillNode.EVADE) == 10, "unexpected mastery caps");
 		server.runCommand("jessemod skills mastery set @a projectile_slow 100");
 		server.runCommand("jessemod skills mastery set @a evade_mastery 20");
 		server.runCommand("jessemod skills mastery set @a launch_projectiles 99");
@@ -1411,14 +1412,25 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.getInput().lookAt(180f, 0f); // face north
 		ctx.waitTicks(5);
 		Vec3 before = server.computeOnServer(s -> player(s).position());
-		ctx.getInput().pressKey(ModKeyMappings.EVADE);
-		// 7 ticks: the dash covers 10 blocks in 4 (2.5 blocks a tick); the old 1.5 needed 7 plus the round trip.
-		ctx.waitTicks(7);
+		// Held: the dash keeps going, 10 blocks in 4 ticks (2.5 blocks a tick), and stops there even if still held.
+		ctx.getInput().holdKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(10);
+		ctx.getInput().releaseKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(2);
 		Vec3 after = server.computeOnServer(s -> player(s).position());
 		double moved = Math.hypot(after.x - before.x, after.z - before.z);
-		check(moved > 8.5 && moved < 11.5, "Evade with no movement keys should dash ~10 blocks forward within 7 ticks, moved " + moved);
-		ctx.waitTicks(3);
+		check(moved > 8.5 && moved < 11.5, "a held Evade with no movement keys should dash ~10 blocks forward, moved " + moved);
 		check(after.z < before.z, "facing north, the dash should go north (-Z)");
+
+		// A tap only goes the tap distance, for the same energy.
+		ctx.waitTicks(20); // evade cooldown
+		setEnergy(PowerConfig.MAX_ENERGY);
+		ctx.getInput().pressKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(10);
+		Vec3 tapped = server.computeOnServer(s -> player(s).position());
+		double tap = Math.hypot(tapped.x - after.x, tapped.z - after.z);
+		check(tap > 3.0 && tap < 6.0, "a tapped Evade should dash ~" + PowerConfig.EVADE_TAP_DISTANCE + " blocks, moved " + tap);
+		check(near(energy(), PowerConfig.MAX_ENERGY - PowerConfig.EVADE_COST), "a tap should cost a full Evade, energy " + energy());
 
 		// Config: changing a value and applying it takes effect; defaults stay untouched.
 		ctx.runOnClient(mc -> {
@@ -1498,7 +1510,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.getInput().pressKey(ModKeyMappings.EVADE);
 		ctx.waitTicks(10);
 		Vec3 a4 = server.computeOnServer(s -> player(s).position());
-		check(Math.hypot(a4.x - b4.x, a4.z - b4.z) > 5.0, "Evade without Sneak should dash, even looking down");
+		check(Math.hypot(a4.x - b4.x, a4.z - b4.z) > 3.0, "Evade without Sneak should dash, even looking down");
 		ctx.getInput().lookAt(180f, 0f);
 		clearArena();
 	}
@@ -1878,10 +1890,12 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(40);
 		check(Math.abs(heightAboveFloor() - capped) < 0.4, "hover should hold height");
 		Vec3 before = server.computeOnServer(s -> player(s).position());
-		ctx.getInput().pressKey(ModKeyMappings.EVADE);
-		ctx.waitTicks(10);
+		ctx.getInput().holdKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(8);
+		ctx.getInput().releaseKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(2);
 		Vec3 after = server.computeOnServer(s -> player(s).position());
-		check(Math.hypot(after.x - before.x, after.z - before.z) > 8.5, "Evade should dash ~10 blocks while levitating");
+		check(Math.hypot(after.x - before.x, after.z - before.z) > 8.5, "a held Evade should dash ~10 blocks while levitating");
 		check(clientPhase(ctx) == LevitationPhase.HOVER, "Evade should not end the hover");
 
 		// 3) The hover timer runs out (it started when the cap was reached, while jump was still held):
