@@ -99,18 +99,21 @@ public final class Hitscan {
 		return Math.max(target.getBoundingBox().minY, target.getEyeY() - depth);
 	}
 
+	/** Can an aimed hit from {@code shooter} hurt {@code e}? Your own seized mobs included: you can hit them, just not by accident (see {@link #isTargetable}). */
 	public static boolean canHit(Entity shooter, Entity e) {
 		if (e == shooter || !e.isAlive() || e.isSpectator() || !e.isPickable()) return false;
 		if (e instanceof LaunchedBlockEntity || e instanceof ChargeRoundEntity) return false;
-		if (SeizeAbility.isAllyOf(e, shooter)) return false;
 		if (shooter.isPassengerOfSameVehicle(e)) return false;
 		if (e instanceof Player target && shooter instanceof Player attacker && !attacker.canHarmPlayer(target)) return false;
 		return e instanceof LivingEntity || e.isAttackable();
 	}
 
-	/** Can this entity be the glowing "lock-on" target for Launch / Charge homing? */
+	/**
+	 * Can this entity be the glowing "lock-on" target for Launch / Charge homing, or catch Launch's
+	 * pass-through damage? Never your own seized mobs.
+	 */
 	public static boolean isTargetable(Entity viewer, Entity e) {
-		return e instanceof LivingEntity && !(e instanceof ArmorStand) && canHit(viewer, e);
+		return e instanceof LivingEntity && !(e instanceof ArmorStand) && canHit(viewer, e) && !SeizeAbility.isAllyOf(e, viewer);
 	}
 
 	/** Deal weapon damage, bypassing the usual 10-tick hurt cooldown so rapid fire isn't swallowed. */

@@ -78,7 +78,7 @@ public final class ShieldClient {
 
 		// The server stops item use when the shield goes up; match it so nothing keeps animating here.
 		LocalPlayer player = mc.player;
-		if (player != null && player.isUsingItem() && ShieldAbility.isShielded(player)) player.stopUsingItem();
+		if (player != null && player.isUsingItem() && ShieldAbility.restricts(player)) player.stopUsingItem();
 	}
 
 	/** 0..1: how bright this player's bubble flashes from the last absorbed hit. */

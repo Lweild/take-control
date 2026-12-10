@@ -30,7 +30,8 @@ import java.util.Set;
  * that live outside the power code (attribute bonuses, food on hostile kills). Every change goes
  * through {@link #set}, which also stops any power the player just lost (with a refund).
  * <p>
- * How points are earned in play isn't designed yet: for now they come from {@code /jessemod skills points}.
+ * Ability points are bought with XP ({@link #buyPoint}) or given by {@code /jessemod skills points}. Once
+ * the tree is maxed, mastery points come from XP ({@link #buyMasteryPoint}) or hostile kills ({@link #onDeath}).
  */
 public final class SkillManager {
 	private SkillManager() {}
@@ -92,6 +93,45 @@ public final class SkillManager {
 				SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.8f, 0.7f);
 	}
 
+	/** The player puts one mastery point into {@code node} (skill tree screen, once the tree is maxed). */
+	public static void tryUpgradeMastery(ServerPlayer player, SkillNode node) {
+		SkillData data = SkillTree.data(player);
+		if (!data.canUpgradeMastery(node, SkillTree.masteryOpen(player))) {
+			String reason = SkillTree.masteryCap(node) <= 0 ? "message.jessemod.mastery_none"
+					: !SkillTree.masteryOpen(player) ? "message.jessemod.mastery_locked"
+					: data.isMasteryMaxed(node) ? "message.jessemod.mastery_maxed"
+					: "message.jessemod.mastery_no_points";
+			player.sendOverlayMessage(Component.translatable(reason, node.displayName()).withStyle(ChatFormatting.RED));
+			return;
+		}
+		set(player, data.upgradeMastery(node));
+		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.6f, 1.8f);
+	}
+
+	/** Trade {@link SkillTree#MASTERY_XP_PER_POINT} XP points for one mastery point (skill tree screen). */
+	public static void buyMasteryPoint(ServerPlayer player) {
+		SkillData data = SkillTree.data(player);
+		if (!SkillTree.masteryOpen(player)) {
+			player.sendOverlayMessage(Component.translatable("message.jessemod.mastery_locked").withStyle(ChatFormatting.RED));
+			return;
+		}
+		if (data.masteryPointsFull()) {
+			player.sendOverlayMessage(Component.translatable("message.jessemod.mastery_points_full").withStyle(ChatFormatting.RED));
+			return;
+		}
+		int have = SkillTree.totalXp(player);
+		if (have < SkillTree.MASTERY_XP_PER_POINT) {
+			player.sendOverlayMessage(Component.translatable("message.jessemod.mastery_points_need_xp",
+					SkillTree.MASTERY_XP_PER_POINT, have).withStyle(ChatFormatting.RED));
+			return;
+		}
+		player.giveExperiencePoints(-SkillTree.MASTERY_XP_PER_POINT);
+		set(player, data.withMasteryPoints(data.masteryPoints() + 1));
+		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.8f, 0.9f);
+	}
+
 	/** Every level back as points (from the screen's Reset button or the command). */
 	public static void reset(ServerPlayer player) {
 		set(player, SkillTree.data(player).reset());
@@ -132,10 +172,25 @@ public final class SkillManager {
 		if (!alive) newPlayer.setHealth(newPlayer.getMaxHealth());
 	}
 
-	/** Core mastery: killing a hostile mob restores a shank of food (and some saturation). */
+	/**
+	 * A hostile mob killed by a player (not one of their own seized mobs): Core mastery restores a
+	 * shank of food (and some saturation), and with mastery open it counts toward a mastery point.
+	 */
 	public static void onDeath(LivingEntity entity, DamageSource source) {
 		if (!(entity instanceof Enemy) || !(source.getEntity() instanceof ServerPlayer player)) return;
-		if (SeizeAbility.isAllyOf(entity, player) || !SkillTree.has(player, SkillNode.CORE_MASTERY)) return;
-		player.getFoodData().eat(SkillTree.MASTERY_KILL_FOOD, SkillTree.MASTERY_KILL_SATURATION);
+		if (SeizeAbility.isAllyOf(entity, player)) return;
+		if (SkillTree.has(player, SkillNode.CORE_MASTERY)) {
+			player.getFoodData().eat(SkillTree.MASTERY_KILL_FOOD, SkillTree.MASTERY_KILL_SATURATION);
+		}
+		SkillData data = SkillTree.data(player);
+		if (!SkillTree.masteryOpen(player) || data.masteryPointsFull()) return;
+		SkillData next = data.addMasteryKill();
+		player.setAttached(ModAttachments.SKILLS, next); // only the counter or the unspent points change: no need for set()
+		if (next.masteryPoints() > data.masteryPoints()) {
+			player.sendOverlayMessage(Component.translatable("message.jessemod.mastery_point_earned",
+					SkillTree.MASTERY_KILLS_PER_POINT).withStyle(ChatFormatting.GOLD));
+			player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+					SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.7f, 1.2f);
+		}
 	}
 }

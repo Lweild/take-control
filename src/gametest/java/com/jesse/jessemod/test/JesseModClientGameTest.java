@@ -78,14 +78,15 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 	public void runTest(ClientGameTestContext ctx) {
 		try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
 			server = world.getServer();
-			// Keep the test window quiet: master volume at 20%.
-			ctx.runOnClient(mc -> mc.options.getSoundSourceOptionInstance(SoundSource.MASTER).set(0.2));
+			// Keep the test window silent: master volume at 0%.
+			ctx.runOnClient(mc -> mc.options.getSoundSourceOptionInstance(SoundSource.MASTER).set(0.0));
 			world.getConnection().waitForChunksRender();
 			setUpArena();
 			ctx.waitTicks(5);
 
 			testLocks(ctx); // also tests the skill tree; ends with every ability unlocked for the tests below
 			testBuySkillPoints(ctx);
+			testMastery(ctx);
 			testFiringAndAiming(ctx);
 			testFormWheel(ctx);
 			testFormDamage(ctx);
@@ -190,7 +191,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 	// ---- Buying ability points with XP ------------------------------------------
 
 	private void buySkillPoint(ClientGameTestContext ctx) {
-		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.BuySkillPoint()));
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.BuySkillPoint(false)));
 		ctx.waitTicks(3);
 	}
 
@@ -468,6 +469,98 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		refill();
 	}
 
+	// ---- Mastery ----------------------------------------------------------------
+
+	/** Mastery: opens with the tree maxed, +1% (or +1 heart / durability) a point up to 2x level 3, XP and kills earn points. */
+	private void testMastery(ClientGameTestContext ctx) {
+		SkillData saved = skills();
+		server.runOnServer(s -> SkillManager.set(player(s), SkillData.EMPTY));
+		server.runCommand("jessemod skills mastery points @a set 5");
+		ctx.waitTicks(3);
+		check(skills().masteryPoints() == 5, "the command should give 5 mastery points, " + skills());
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(SkillNode.CORE_ENERGY.ordinal(), true)));
+		ctx.waitTicks(3);
+		check(skills().mastery(SkillNode.CORE_ENERGY) == 0 && skills().masteryPoints() == 5, "mastery should stay shut until the tree is maxed, " + skills());
+
+		server.runCommand("jessemod skills max @a");
+		ctx.waitTicks(3);
+		check(skills().masteryPoints() == 5, "maxing the tree should keep mastery points, " + skills());
+		for (int i = 0; i < 2; i++) {
+			ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(SkillNode.CORE_ENERGY.ordinal(), true)));
+			ctx.waitTicks(3);
+		}
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(SkillNode.SHIELD.ordinal(), true)));
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(SkillNode.CORE_HEALTH.ordinal(), true)));
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(SkillNode.EVADE.ordinal(), true)));
+		ctx.waitTicks(3);
+		check(skills().mastery(SkillNode.CORE_ENERGY) == 2 && skills().masteryPoints() == 1, "two mastery points should go into Reservoir, " + skills());
+		check(skills().mastery(SkillNode.EVADE) == 0, "Evade has no mastery yet");
+		// Reservoir 75% + 2% and Core Mastery 25%: 202 max energy.
+		float maxEnergy = server.computeOnServer(s -> SkillTree.maxEnergy(player(s)));
+		check(Math.abs(maxEnergy - 202f) < 0.01f, "Reservoir mastery 2 should give 202 max energy, got " + maxEnergy);
+		check(near(server.computeOnServer(s -> SkillTree.shieldDurability(player(s))), 46f), "Shield mastery 1 should add 1 durability");
+		check(near(server.computeOnServer(s -> player(s).getMaxHealth()), 20f + 2f * 11f), "Vitality mastery 1 should add a heart");
+		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
+		ctx.waitTicks(5);
+		ctx.takeScreenshot("jessemod_skill_tree_mastery");
+		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
+		ctx.waitTicks(3);
+
+		// Caps: twice level 3 (Catch 45% -> 90%), Stasis Field stops at 95%, Light Step raises both its bonuses.
+		check(SkillTree.masteryCap(SkillNode.LAUNCH_PROJECTILES) == 45 && SkillTree.masteryCap(SkillNode.CORE_HEALTH) == 10
+				&& SkillTree.masteryCap(SkillNode.SHIELD) == 45 && SkillTree.masteryCap(SkillNode.EVADE) == 0, "unexpected mastery caps");
+		server.runCommand("jessemod skills mastery set @a projectile_slow 100");
+		server.runCommand("jessemod skills mastery set @a evade_mastery 20");
+		server.runCommand("jessemod skills mastery set @a launch_projectiles 99");
+		check(near(server.computeOnServer(s -> SkillTree.projectileSlow(player(s))), 0.95f), "Stasis Field should cap at 95%");
+		check(near(server.computeOnServer(s -> SkillTree.evadeCost(player(s))), PowerConfig.EVADE_COST * 0.5f), "Light Step mastery 20 should make Evade 50% cheaper");
+		check(near(server.computeOnServer(s -> SkillTree.evadeAmmoBack(player(s)) / SkillTree.maxAmmo(player(s))), 0.20f),
+				"Light Step's ammo back should stop at twice its level 3 value (20%)");
+		float catchMult = server.computeOnServer(s -> SkillTree.launchDamageMultiplier(player(s), true) - SkillTree.launchDamageMultiplier(player(s), false));
+		check(Math.abs(catchMult - 0.90f) < 1.0E-4f, "maxed Catch mastery should give +90%, got +" + catchMult);
+		// A skill that isn't maxed loses its mastery bonus.
+		server.runCommand("jessemod skills set @a core_energy 2");
+		check(near(server.computeOnServer(s -> SkillTree.maxEnergy(player(s))), 100f * (1f + 0.5f + 0.25f)), "mastery should only count on a maxed skill");
+		server.runCommand("jessemod skills set @a core_energy 3");
+
+		// Buying with XP: 300 XP a point.
+		setXpLevel(30);
+		int before = skills().masteryPoints();
+		int xpBefore = server.computeOnServer(s -> SkillTree.totalXp(player(s)));
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.BuySkillPoint(true)));
+		ctx.waitTicks(3);
+		check(skills().masteryPoints() == before + 1, "300 XP should buy a mastery point, " + skills());
+		int xpAfter = server.computeOnServer(s -> SkillTree.totalXp(player(s)));
+		check(xpBefore - xpAfter == SkillTree.MASTERY_XP_PER_POINT, "a mastery point should cost 300 XP, cost " + (xpBefore - xpAfter));
+
+		// 50 hostile kills: one more point.
+		int beforeKills = skills().masteryPoints();
+		server.runOnServer(s -> {
+			ServerPlayer p = player(s);
+			ServerLevel level = p.level();
+			for (int i = 0; i < SkillTree.MASTERY_KILLS_PER_POINT; i++) {
+				Zombie z = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
+				z.setPos(p.getX() + 3, p.getY(), p.getZ());
+				level.addFreshEntity(z);
+				z.hurtServer(level, p.damageSources().playerAttack(p), 1000f);
+			}
+		});
+		ctx.waitTicks(3);
+		check(skills().masteryPoints() == beforeKills + 1 && skills().masteryKills() == 0,
+				"50 hostile kills should earn a mastery point, " + skills());
+
+		// Reset gives mastery points back too.
+		int total = skills().masteryPoints() + skills().masterySpent();
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.ResetSkills()));
+		ctx.waitTicks(3);
+		check(skills().masterySpent() == 0 && skills().masteryPoints() == total, "reset should give mastery points back, " + skills());
+
+		server.runOnServer(s -> SkillManager.set(player(s), saved));
+		setXpLevel(0);
+		clearArena();
+		refill();
+	}
+
 	// ---- Skill tree -------------------------------------------------------------
 
 	private SkillData skills() {
@@ -475,7 +568,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 	}
 
 	private void spend(ClientGameTestContext ctx, SkillNode node) {
-		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(node.ordinal())));
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(node.ordinal(), false)));
 		ctx.waitTicks(3);
 	}
 
@@ -1244,6 +1337,27 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(40);
 		check(!server.computeOnServer(s -> seizable(s, pos).getTarget() == player(s)), "a seized husk must never target its owner");
 
+		// Its owner can still hurt it with aimed hits, but it's never a lock-on target or caught by area damage.
+		check(server.computeOnServer(s -> Hitscan.canHit(player(s), seizable(s, pos))), "your own seized mob should be hittable by your shots");
+		check(!server.computeOnServer(s -> Hitscan.isTargetable(player(s), seizable(s, pos))), "your own seized mob must never be a lock-on target");
+		setForm(ctx, WeaponForm.GRIP);
+		server.runOnServer(s -> {
+			Husk husk = seizable(s, pos);
+			husk.setNoAi(true); // hold still for the shot (setNoAi keeps the seize)
+			husk.setHealth(husk.getMaxHealth());
+		});
+		ctx.getInput().lookAt(BlockPos.containing(server.computeOnServer(s -> seizableAny(s, pos).position())).above());
+		ctx.waitTicks(3);
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(4);
+		float shot = server.computeOnServer(s -> seizableAny(s, pos).getHealth());
+		check(shot < 20f, "a shot at your own seized mob should hurt it, its health " + shot);
+		check(server.computeOnServer(s -> player(s).getUUID().equals(seizableAny(s, pos).getAttached(ModAttachments.SEIZED_BY))),
+				"hurting your seized mob should not release it");
+		check(!server.computeOnServer(s -> seizableAny(s, pos).getTarget() == player(s)), "a seized mob you shot must not turn on you");
+		server.runOnServer(s -> seizableAny(s, pos).setNoAi(false));
+		refill();
+
 		// Seized mobs glow blue for the client.
 		int huskId = server.computeOnServer(s -> seizable(s, pos).getId());
 		check(ctx.computeOnClient(mc -> {
@@ -1277,6 +1391,12 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 				h -> !h.isNoAi() && h.isAlive()).isEmpty()), "a seized mob left out of combat should fade until it dies");
 		ctx.runOnClient(mc -> JesseModConfig.local.apply());
 		clearArena();
+	}
+
+	/** Any husk near a spot (the seized one, while it is NoAI for a shot). */
+	private static Husk seizableAny(MinecraftServer s, Vec3 around) {
+		return player(s).level().getEntitiesOfClass(Husk.class, new AABB(around, around).inflate(8),
+				h -> h.getAttached(ModAttachments.SEIZED_BY) != null).getFirst();
 	}
 
 	/** The AI-enabled husk near a spot (the Launch test's husk is NoAI). */
@@ -1670,6 +1790,44 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(3);
 		check(shieldLeft() == 0f, "the shield needs " + PowerConfig.SHIELD_COST + " energy");
 		check(near(energy(), PowerConfig.SHIELD_COST - 5f), "a failed shield costs nothing, energy " + energy());
+
+		// Sneak + Shield: a light shield, 20% of the durability for the full cost, no restrictions, no refund.
+		clearArena();
+		setEnergy(PowerConfig.MAX_ENERGY);
+		ctx.getInput().holdKey(options -> options.keyShift);
+		ctx.waitTicks(2);
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
+		ctx.waitTicks(3);
+		ctx.getInput().releaseKey(options -> options.keyShift);
+		ctx.waitTicks(2);
+		float lightMax = server.computeOnServer(s -> ShieldAbility.maxDurability(player(s)));
+		check(near(lightMax, SkillTree.SHIELD_DURABILITY[2] * ShieldAbility.LIGHT_FRACTION), "a light shield should have 20% durability (9), has " + lightMax);
+		check(server.computeOnServer(s -> ShieldAbility.isLight(player(s)) && !ShieldAbility.restricts(player(s))), "Sneak + Shield should raise a light shield");
+		check(near(energy(), PowerConfig.MAX_ENERGY - PowerConfig.SHIELD_COST), "a light shield should cost the full " + PowerConfig.SHIELD_COST + " energy, energy " + energy());
+		float lightHp = server.computeOnServer(s -> {
+			ServerPlayer p = player(s);
+			p.invulnerableTime = 0;
+			float hp = p.getHealth();
+			p.hurtServer(p.level(), p.level().damageSources().generic(), 4f);
+			return hp - p.getHealth();
+		});
+		check(lightHp == 0f && near(shieldLeft(), lightMax - 4f), "a light shield should still soak hits, lost " + lightHp + ", left " + shieldLeft());
+		// The weapon fires and items work under it.
+		server.runOnServer(s -> PowerManager.get(player(s)).ammo = PowerConfig.MAX_AMMO);
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(3);
+		check(ammo() < PowerConfig.MAX_AMMO - 0.01f, "the weapon should fire under a light shield, ammo " + ammo());
+		ctx.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+		ctx.waitTicks(5);
+		check(serverUsingItem(), "right-click should aim under a light shield");
+		ctx.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+		ctx.waitTicks(2);
+		// Lowering it gives nothing back.
+		setEnergy(50f);
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
+		ctx.waitTicks(3);
+		check(shieldLeft() == 0f, "pressing Shield again should lower the light shield");
+		check(near(energy(), 50f), "lowering a light shield should refund nothing, energy " + energy());
 
 		// Back to how the other tests expect things.
 		server.runCommand("effect give @a minecraft:resistance infinite 255 true");

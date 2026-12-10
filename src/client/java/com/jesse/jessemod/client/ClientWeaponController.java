@@ -55,7 +55,7 @@ public final class ClientWeaponController {
 		if (recovery > 0) recovery--;
 		ItemStack main = player.getMainHandItem();
 		// No firing while picking a form on the wheel, or under the Shield.
-		boolean shielded = ShieldAbility.isShielded(player);
+		boolean shielded = ShieldAbility.restricts(player);
 		boolean armed = ServiceWeaponItem.isWeapon(main) && !ClientFormWheel.isOpen()
 				&& mc.gui.screen() == null && !player.isSpectator() && player.isAlive() && !shielded;
 		// Soulbound: someone else's weapon doesn't fire for you (the server refuses too).

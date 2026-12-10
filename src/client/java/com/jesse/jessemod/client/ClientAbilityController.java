@@ -141,7 +141,7 @@ public final class ClientAbilityController {
 		boolean canAffordLaunch = player.isCreative() || ClientPowerState.energy >= SkillTree.launchCost(player);
 		// Sneak turns Launch into "take a block from the hotbar", so nothing in the world is outlined.
 		// Under the shield there's nothing to grab, throw at or seize.
-		boolean shielded = ShieldAbility.isShielded(player);
+		boolean shielded = ShieldAbility.restricts(player);
 		boolean canGrabMore = held < Unlocks.maxHeld(player) && canAffordLaunch && !player.isSpectator()
 				&& !mc.options.keyShift.isDown() && !shielded;
 
@@ -288,9 +288,9 @@ public final class ClientAbilityController {
 		}
 
 		while (ModKeyMappings.SHIELD.consumeClick()) {
-			// Lowering always works; raising needs the unlock (the server checks too).
+			// Lowering always works; raising needs the unlock (the server checks too). Sneak = the light shield.
 			if (!ShieldAbility.isShielded(player) && Unlocks.refuseIfLocked(player, Unlock.SHIELD)) continue;
-			ClientPlayNetworking.send(new ModPayloads.Shield());
+			ClientPlayNetworking.send(new ModPayloads.Shield(mc.options.keyShift.isDown())); // the key, like the parry: the sneak flag lags
 		}
 
 		while (ModKeyMappings.EVADE.consumeClick()) {

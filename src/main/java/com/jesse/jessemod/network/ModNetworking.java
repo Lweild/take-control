@@ -64,15 +64,20 @@ public final class ModNetworking {
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.Recall.TYPE,
 				(payload, ctx) -> Soulbound.recall(ctx.player()));
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.Shield.TYPE,
-				(payload, ctx) -> ShieldAbility.toggle(ctx.player()));
+				(payload, ctx) -> ShieldAbility.toggle(ctx.player(), payload.light()));
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.Levitate.TYPE,
 				(payload, ctx) -> LevitateAbility.onClientPhase(ctx.player(), payload.phase()));
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.SpendSkillPoint.TYPE, (payload, ctx) -> {
 			SkillNode[] nodes = SkillNode.values();
-			if (payload.node() >= 0 && payload.node() < nodes.length) SkillManager.tryUpgrade(ctx.player(), nodes[payload.node()]);
+			if (payload.node() < 0 || payload.node() >= nodes.length) return;
+			if (payload.mastery()) SkillManager.tryUpgradeMastery(ctx.player(), nodes[payload.node()]);
+			else SkillManager.tryUpgrade(ctx.player(), nodes[payload.node()]);
 		});
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.BuySkillPoint.TYPE,
-				(payload, ctx) -> SkillManager.buyPoint(ctx.player()));
+				(payload, ctx) -> {
+					if (payload.mastery()) SkillManager.buyMasteryPoint(ctx.player());
+					else SkillManager.buyPoint(ctx.player());
+				});
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.ResetSkills.TYPE,
 				(payload, ctx) -> SkillManager.reset(ctx.player()));
 	}

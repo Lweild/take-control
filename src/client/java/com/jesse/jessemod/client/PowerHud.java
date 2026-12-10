@@ -376,7 +376,7 @@ public final class PowerHud {
 			var targets = ClientAbilityController.glowTargets();
 			Component key = ModKeyMappings.LAUNCH.getTranslatedKeyMessage();
 			Component text;
-			if (ShieldAbility.isShielded(Minecraft.getInstance().player)) {
+			if (ShieldAbility.restricts(Minecraft.getInstance().player)) {
 				text = Component.translatable("hud.jessemod.launch_shielded", ModKeyMappings.SHIELD.getTranslatedKeyMessage());
 			} else if (targets.isEmpty()) {
 				text = Component.translatable("hud.jessemod.launch", key, held);

@@ -66,7 +66,7 @@ public final class GroundSlamAbility {
 		double radius = PowerConfig.SLAM_RADIUS;
 
 		for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(radius, 2.0, radius),
-				e -> Hitscan.canHit(player, e))) {
+				e -> Hitscan.canHit(player, e) && !SeizeAbility.isAllyOf(e, player))) { // area damage spares your seized mobs
 			Vec3 offset = target.position().subtract(at);
 			double dist = Math.sqrt(offset.x * offset.x + offset.z * offset.z);
 			if (dist > radius) continue;

@@ -2,11 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Fabric mod (mod id `jessemod`) for **Minecraft 26.2** adding paranatural combat powers: a
+Control-inspired combat mod (Fabric, mod id `jessemod`) for **Minecraft 26.2**: a
 shape-shifting Service Weapon (Grip / Shatter / Spin / Pierce / Charge) on regenerating ammo,
 and Launch / Seize / Evade / Levitate / Shield on regenerating energy, unlocked and upgraded
-through a skill tree. Player-facing controls, numbers and
-the "Planned for later" TODO list live in `README.md`; keep them in sync with behaviour changes.
+through a skill tree. Player-facing controls and numbers
+live in `README.md`; keep them in sync with behaviour changes.
 
 ## Commands
 
@@ -71,10 +71,12 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
   read one value (`ShieldAbility.durability` / `fraction`, both sides).
   Hits are absorbed in `ALLOW_DAMAGE`, registered *after* the parry; cancelling skips vanilla's hurt cooldown, so
   `ShieldAbility.allowDamage` re-implements it (`invulnerableTime` / `lastHurt` via `LivingEntityAccessor`).
-  It's a defensive stance: `ShieldAbility.refuseIfShielded` (both sides; shows "Lower your shield first") gates
+  Sneak + Shield raises a *light* shield (`Charge.light`, `LIGHT_FRACTION` of the durability, full cost, no refund on lowering)
+  that restricts nothing: restriction checks use `ShieldAbility.restricts`, damage soaking uses `isShielded`.
+  A full shield is a defensive stance: `ShieldAbility.refuseIfShielded` (both sides; shows "Lower your shield first") gates
   item use (common mixins `ItemStackShieldMixin`; `BlockStateUseItemMixin` turns block+item into an empty-hand
   interaction so doors still open), Launch grab/throw, Seize, and melee (Fabric `AttackEntityCallback`). The weapon
-  trigger checks `isShielded` on both sides. Already-held Launch objects stay held; Cancel Launch still works.
+  trigger checks `restricts` on both sides. Already-held Launch objects stay held; Cancel Launch still works.
   Client: `ShieldClient` swaps Fabric's `INFO_BAR` / `EXPERIENCE_LEVEL` HUD elements; `render/ShieldBubbleRenderer`
   gathers bubbles in `LevelRenderEvents.END_EXTRACTION` and submits custom geometry in `COLLECT_SUBMITS` with
   vanilla `RenderTypes.eyes` (emissive, translucent, no depth write; back faces culled, so quads are CCW from outside).
@@ -126,6 +128,8 @@ Each call draws from where the last line ended (`trailEnd`) to the round's serve
 (`ModAttachments.POWER_STATE`), ticked by `PowerManager.tickServer`, which calls each ability's `tick`.
 Seized mobs carry a persistent, client-synced `SEIZED_BY` UUID attachment; their AI is rebuilt on entity load.
 Out of combat (vanilla `lastHurtMob`/`lastHurtByMob` timestamps + target) they fade to death (`SeizeAbility.tickVisuals`).
+Owners can hurt their own seized mobs with aimed hits (`Hitscan.canHit` allows it), but `Hitscan.isTargetable`
+(lock-on, Launch collateral), Charge blasts and Ground Slam spare them.
 Client glow (Launch targets orange, seized mobs blue) goes through `ClientAbilityController.glowColor`.
 The Launch pick-up outline (`Gizmos.cuboid` in `ClientAbilityController.tick`) is drawn only with the Service
 Weapon in either hand (`outlineVisible`); targeting still runs without it, so Launch works empty-handed.
@@ -161,9 +165,15 @@ speed one back out) and the Core mastery food-on-kill. `power/Unlock` maps each 
 client outline agrees. Lowering the Shield and Cancel Launch are never locked. The client checks the same `Unlocks`
 before sending (`ClientAbilityController`, `ClientFormWheel`, `ClientWeaponController`, `ClientLevitation`, which must
 gate itself since it runs the physics). `/jessemod skills` (`command/SkillsCommand`, op level 2) gives points, sets
-levels, maxes and resets; how points are earned in play isn't designed yet, so ask before adding a source. The gametest
+levels, maxes and resets; ask before adding another source of points. The gametest
 starts with `testLocks` (+ `testSkillTree`), which ends by `set`-ting a kit that unlocks every ability at levels
 matching the old defaults (no stat skills), so the later tests keep base numbers.
+**Mastery** opens once the tree is maxed (`SkillData.isTreeMaxed`, or creative: `SkillTree.masteryOpen`). `SkillData`
+also holds per-node mastery levels, unspent mastery points and kill progress; `SkillTree.masteryCap(node)` (points =
+percent of the level 3 bonus, so 2x it; +1 heart / +1 durability for Vitality / Shield; Stasis Field stops at 95%;
+Evade has none yet) and the private `mastered(...)` add it into every query, and only while that node is maxed (creative
+uses its real mastery, not a maxed one). Points: `SkillManager.buyMasteryPoint` (300 XP) and `onDeath` (50 hostile
+kills). The `SpendSkillPoint` / `BuySkillPoint` payloads carry a `mastery` flag; reset refunds mastery into points.
 Points can be bought with XP: `SkillManager.buyPoint` (`BuySkillPoint` payload, the screen's Buy button)
 takes `SkillTree.XP_PER_POINT` (160, the XP of levels 0-10) off with `giveExperiencePoints(-n)`, so it costs
 points, not levels. `SkillTree.totalXp` derives the player's XP from level + bar (vanilla's `totalExperience`
