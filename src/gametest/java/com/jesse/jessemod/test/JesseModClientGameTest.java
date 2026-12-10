@@ -61,7 +61,13 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 /**
@@ -69,13 +75,68 @@ import java.util.UUID;
  * keypress / mouse -> client logic -> packet -> server logic -> world state.
  * Run with {@code ./gradlew runClientGameTest}; screenshots land in
  * build/run/clientGameTest/screenshots.
+ *
+ * <p>Run only some tests with {@code -Ptests=launch,shield} (the {@code jessemod.tests} system
+ * property): names and groups are in {@link #tests()} and {@link #GROUPS}. Every test starts from
+ * {@link #resetBetweenTests}, so any subset runs the same as it does in the full run.
  */
 public class JesseModClientGameTest implements FabricClientGameTest {
 	private TestServerContext server;
 	private BlockPos base;
 
+	private interface Test {
+		void run(ClientGameTestContext ctx);
+	}
+
+	/** Every test, in the order the full run uses. */
+	private Map<String, Test> tests() {
+		Map<String, Test> tests = new LinkedHashMap<>();
+		tests.put("locks", this::testLocks); // needs a fresh player: nothing unlocked yet
+		tests.put("skilltree", this::testSkillTree);
+		tests.put("buypoints", this::testBuySkillPoints);
+		tests.put("mastery", this::testMastery);
+		tests.put("firing", this::testFiringAndAiming);
+		tests.put("formwheel", this::testFormWheel);
+		tests.put("formdamage", this::testFormDamage);
+		tests.put("headshots", this::testHeadshots);
+		tests.put("launch", this::testLaunch);
+		tests.put("seize", this::testSeize);
+		tests.put("evade", this::testEvade);
+		tests.put("shield", this::testShield);
+		tests.put("levitate", this::testLevitate);
+		tests.put("soulbound", this::testSoulbound); // late: it dies and respawns
+		tests.put("hud", this::testHudScreens);
+		return tests;
+	}
+
+	/** Shorthands for several tests at once. */
+	private static final Map<String, List<String>> GROUPS = Map.of(
+			"skills", List.of("locks", "skilltree", "buypoints", "mastery"),
+			"weapon", List.of("firing", "formwheel", "formdamage", "headshots"),
+			"abilities", List.of("launch", "seize", "evade", "shield", "levitate"));
+
+	/** The tests named by {@code -Ptests=...}, or all of them; unknown names fail before the world loads. */
+	private Set<String> selectedTests(Set<String> known) {
+		String property = System.getProperty("jessemod.tests", "").trim();
+		if (property.isEmpty() || property.equalsIgnoreCase("all")) return known;
+		Set<String> selected = new HashSet<>();
+		for (String raw : property.split("[,\\s]+")) {
+			String name = raw.trim().toLowerCase(Locale.ROOT);
+			if (name.isEmpty()) continue;
+			if (GROUPS.containsKey(name)) selected.addAll(GROUPS.get(name));
+			else if (known.contains(name)) selected.add(name);
+			else throw new AssertionError("[jessemod] unknown test '" + raw + "' in -Ptests; tests: "
+					+ String.join(", ", known) + "; groups: " + String.join(", ", new TreeSet<>(GROUPS.keySet())));
+		}
+		return selected;
+	}
+
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
+		Map<String, Test> tests = tests();
+		Set<String> selected = selectedTests(tests.keySet());
+		System.out.println("[jessemod] running gametests: " + tests.keySet().stream().filter(selected::contains).toList());
+
 		try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
 			server = world.getServer();
 			// Keep the test window silent: master volume at 0%.
@@ -84,36 +145,70 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 			setUpArena();
 			ctx.waitTicks(5);
 
-			testLocks(ctx); // also tests the skill tree; ends with every ability unlocked for the tests below
-			testBuySkillPoints(ctx);
-			testMastery(ctx);
-			testFiringAndAiming(ctx);
-			testFormWheel(ctx);
-			testFormDamage(ctx);
-			testHeadshots(ctx);
-			testLaunch(ctx);
-			testSeize(ctx);
-			testEvade(ctx);
-			testShield(ctx);
-			testLevitate(ctx);
-			testSoulbound(ctx); // last: it dies and respawns
-
-			ctx.takeScreenshot("jessemod_final_hud");
-
-			// The Mod Menu settings screen (Cloth Config) builds and opens.
-			ctx.setScreen(() -> JesseModConfigScreen.create(null));
-			ctx.waitTicks(5);
-			ctx.takeScreenshot("jessemod_config_screen");
-			ctx.setScreen(() -> null);
-			ctx.waitTicks(3);
-
-			// With a vanilla boss bar showing, the energy bar must move below it.
-			world.getServer().runCommand("bossbar add jessemod:test \"Test Boss\"");
-			world.getServer().runCommand("bossbar set jessemod:test players @a");
-			ctx.waitTicks(5);
-			ctx.takeScreenshot("jessemod_hud_with_bossbar");
-			world.getServer().runCommand("bossbar remove jessemod:test");
+			boolean kitGiven = false;
+			for (Map.Entry<String, Test> test : tests.entrySet()) {
+				// The skill tests run on the player's own tree; everything after them uses the test kit.
+				boolean skillTest = GROUPS.get("skills").contains(test.getKey());
+				if (!skillTest && !kitGiven) {
+					giveTestKit(ctx);
+					kitGiven = true;
+				}
+				if (!selected.contains(test.getKey())) continue;
+				System.out.println("[jessemod] gametest: " + test.getKey());
+				resetBetweenTests(ctx);
+				test.getValue().run(ctx);
+			}
 		}
+	}
+
+	/** Same starting point for every test: empty arena, full bars, Grip in hand, facing north. */
+	private void resetBetweenTests(ClientGameTestContext ctx) {
+		ctx.setScreen(() -> null);
+		clearArena();
+		refill();
+		setForm(ctx, WeaponForm.GRIP);
+		ctx.getInput().lookAt(180f, 0f);
+		ctx.waitTicks(5); // shared fire cooldown and any leftover motion
+	}
+
+	/**
+	 * The tests after the skill ones run with every ability unlocked at the levels that match the
+	 * old defaults (Evade 10 blocks, Seize at 30%), without the pure stat skills.
+	 */
+	private void giveTestKit(ClientGameTestContext ctx) {
+		server.runCommand("jessemod skills reset @a");
+		server.runCommand("jessemod skills points @a set 0");
+		for (String skill : List.of("weapon_forms 3", "evade 3", "shield 3", "defensive_mastery 1", "seize 3",
+				"launch_projectiles 1", "launch_power 1", "launch_mastery 1")) {
+			server.runCommand("jessemod skills set @a " + skill);
+		}
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> Unlocks.get(player(s)).size()) == Unlock.values().length, "the test kit should unlock everything");
+		check(ctx.computeOnClient(mc -> Unlocks.maxHeld(mc.player)) == PowerConfig.LAUNCH_MAX_HELD, "the client should see the full hold limit");
+		check(server.computeOnServer(s -> SkillTree.maxEnergy(player(s))) == PowerConfig.MAX_ENERGY
+						&& server.computeOnServer(s -> SkillTree.maxAmmo(player(s))) == PowerConfig.MAX_AMMO,
+				"the test kit should leave max energy and ammo at their base values");
+		clearArena();
+		refill();
+	}
+
+	/** Final HUD, the Mod Menu settings screen, and the energy bar moving below a boss bar. */
+	private void testHudScreens(ClientGameTestContext ctx) {
+		ctx.takeScreenshot("jessemod_final_hud");
+
+		// The Mod Menu settings screen (Cloth Config) builds and opens.
+		ctx.setScreen(() -> JesseModConfigScreen.create(null));
+		ctx.waitTicks(5);
+		ctx.takeScreenshot("jessemod_config_screen");
+		ctx.setScreen(() -> null);
+		ctx.waitTicks(3);
+
+		// With a vanilla boss bar showing, the energy bar must move below it.
+		server.runCommand("bossbar add jessemod:test \"Test Boss\"");
+		server.runCommand("bossbar set jessemod:test players @a");
+		ctx.waitTicks(5);
+		ctx.takeScreenshot("jessemod_hud_with_bossbar");
+		server.runCommand("bossbar remove jessemod:test");
 	}
 
 	// ---- Setup / helpers ------------------------------------------------------
@@ -448,25 +543,9 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		doublePressAndHoldJump(ctx, 15);
 		check(clientPhase(ctx) == LevitationPhase.NONE, "a locked Levitate must not start, phase " + clientPhase(ctx));
 		ctx.waitTicks(20); // land
-
-		testSkillTree(ctx);
-
-		// The rest of the tests run with every ability unlocked at the levels that match the old
-		// defaults (Evade 10 blocks, Seize at 30%), without the pure stat skills.
 		server.runCommand("jessemod skills reset @a");
 		server.runCommand("jessemod skills points @a set 0");
-		for (String skill : List.of("weapon_forms 3", "evade 3", "shield 3", "defensive_mastery 1", "seize 3",
-				"launch_projectiles 1", "launch_power 1", "launch_mastery 1")) {
-			server.runCommand("jessemod skills set @a " + skill);
-		}
 		ctx.waitTicks(3);
-		check(server.computeOnServer(s -> Unlocks.get(player(s)).size()) == Unlock.values().length, "the test kit should unlock everything");
-		check(ctx.computeOnClient(mc -> Unlocks.maxHeld(mc.player)) == PowerConfig.LAUNCH_MAX_HELD, "the client should see the full hold limit");
-		check(server.computeOnServer(s -> SkillTree.maxEnergy(player(s))) == PowerConfig.MAX_ENERGY
-						&& server.computeOnServer(s -> SkillTree.maxAmmo(player(s))) == PowerConfig.MAX_AMMO,
-				"the test kit should leave max energy and ammo at their base values");
-		clearArena();
-		refill();
 	}
 
 	// ---- Mastery ----------------------------------------------------------------

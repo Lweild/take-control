@@ -32,6 +32,13 @@ fabricApi {
 	}
 }
 
+// Run only some gametests: ./gradlew runClientGameTest -Ptests=launch,shield
+// (test and group names are in JesseModClientGameTest; no -Ptests runs them all).
+def selectedTests = providers.gradleProperty("tests").orElse("")
+tasks.matching { it.name == "runClientGameTest" }.configureEach {
+	systemProperty "jessemod.tests", selectedTests.get()
+}
+
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"

@@ -18,6 +18,7 @@ export JAVA_HOME="$HOME/.jdks/temurin-25.0.5.1"
 ./gradlew deployMod           # copy the jar into the Modrinth profile only
 ./gradlew runClient           # dev client
 ./gradlew runClientGameTest   # automated in-game test (opens a real game window, ~1-2 min)
+./gradlew runClientGameTest -Ptests=launch,shield   # only those tests (see Tests below)
 ```
 
 - **Deploy:** `build` is finalized by `deployMod`, which copies the jar to `deploy_mods_dir` in
@@ -26,7 +27,12 @@ export JAVA_HOME="$HOME/.jdks/temurin-25.0.5.1"
 - **Tests:** there are no unit tests. `src/gametest/java/.../JesseModClientGameTest.java` is a single
   Fabric *client gametest* (configured by `fabricApi.configureTests` in `build.gradle`, mod id
   `jessemod-gametest`). It drives the real game through keybinds/mouse (`TestInput`) and asserts on
-  server state. There's no per-test filter: to focus, temporarily comment out calls in `runTest`.
+  server state. Run only the relevant tests with `-Ptests=` (comma-separated, any order; the full run is
+  ~2 min, one test ~40 s): `./gradlew runClientGameTest -Ptests=launch,shield`. Names: `locks`, `skilltree`,
+  `buypoints`, `mastery`, `firing`, `formwheel`, `formdamage`, `headshots`, `launch`, `seize`, `evade`,
+  `shield`, `levitate`, `soulbound`, `hud`; groups: `skills`, `weapon`, `abilities`. Each test starts from
+  `resetBetweenTests` (cleared arena, full bars, Grip, facing north) and the non-skill tests get `giveTestKit`
+  first, so a test must not rely on what an earlier one left behind. New tests go in `tests()`.
   On failure, read the `AssertionError` line and `build/run/clientGameTest/crash-reports/`; screenshots
   land in `build/run/clientGameTest/screenshots/` (view them to check HUD/visuals).
 - Run long Gradle commands with stdin redirected (`< /dev/null`) so nothing can hang waiting for input.
@@ -168,8 +174,8 @@ client outline agrees. Lowering the Shield and Cancel Launch are never locked. T
 before sending (`ClientAbilityController`, `ClientFormWheel`, `ClientWeaponController`, `ClientLevitation`, which must
 gate itself since it runs the physics). `/jessemod skills` (`command/SkillsCommand`, op level 2) gives points, sets
 levels, maxes and resets; ask before adding another source of points. The gametest
-starts with `testLocks` (+ `testSkillTree`), which ends by `set`-ting a kit that unlocks every ability at levels
-matching the old defaults (no stat skills), so the later tests keep base numbers.
+starts with the skill tests (`testLocks`, `testSkillTree`, ...) on the player's own tree; then `giveTestKit` `set`s a kit
+that unlocks every ability at levels matching the old defaults (no stat skills), so the later tests keep base numbers.
 **Mastery** opens once the tree is maxed (`SkillData.isTreeMaxed`, or creative: `SkillTree.masteryOpen`). `SkillData`
 also holds per-node mastery levels, unspent mastery points and kill progress; `SkillTree.masteryCap(node)` (points =
 percent of the level 3 bonus, so 2x it; +1 heart / +1 durability for Vitality / Shield; Stasis Field stops at 95%;
