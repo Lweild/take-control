@@ -13,6 +13,7 @@ import net.minecraft.world.entity.player.Player;
  * Percent bonuses all add up (e.g. Core speed 60% + mastery 20% = +80%), and multiply the base
  * values from {@link PowerConfig} / {@link WeaponForm}, which stay player-tunable in the config.
  * Tables are indexed by level - 1. Creative players count as having the whole tree maxed.
+ * Mastery (see {@link #masteryCap}) adds to the level 3 values once the tree is maxed.
  */
 public final class SkillTree {
 	private SkillTree() {}
@@ -68,6 +69,107 @@ public final class SkillTree {
 	/** Extra damage for caught projectiles (on top of the Launch damage bonus). */
 	public static final float[] PROJECTILE_DAMAGE_BONUS = {0.15f, 0.30f, 0.45f};
 	public static final float[] LAUNCH_DAMAGE_BONUS = {0.40f, 0.60f, 0.80f};
+
+	// ---- Mastery ----------------------------------------------------------------------
+	/*
+	 * Opens once the whole tree is maxed. A mastery point raises one skill's level 3 bonus by one
+	 * percentage point (every bonus of that skill at once), or by one heart / one durability for
+	 * Vitality and Shield, up to twice the level 3 value. A bonus only counts while its skill is maxed.
+	 */
+	/** One mastery point costs this many XP points (not levels). */
+	public static final int MASTERY_XP_PER_POINT = 300;
+	/** ...or this many hostile mobs killed while mastery is open. */
+	public static final int MASTERY_KILLS_PER_POINT = 50;
+	/** What one mastery point adds to a percentage bonus. */
+	public static final float MASTERY_STEP = 0.01f;
+	/** Stasis Field stops here instead of at twice its level 3 value: 100% would freeze projectiles in the air. */
+	public static final float PROJECTILE_SLOW_MAX = 0.95f;
+
+	/** Most mastery points {@code node} takes (0 = no mastery). Every value fits in a byte. */
+	public static int masteryCap(SkillNode node) {
+		return switch (node) {
+			case CORE_SPEED -> percentCap(SPEED_BONUS);
+			case CORE_ENERGY -> percentCap(MAX_ENERGY_BONUS);
+			case CORE_ENERGY_REGEN -> percentCap(ENERGY_REGEN_BONUS);
+			case CORE_HEALTH -> lastOf(HEALTH_BONUS_HEARTS); // +1 heart a point
+			case CORE_MASTERY -> Math.max(percentPoints(MASTERY_MAX_ENERGY_BONUS),
+					Math.max(percentPoints(MASTERY_SPEED_BONUS), percentPoints(MASTERY_ENERGY_REGEN_BONUS)));
+			case EVADE -> (int) Math.round(lastOf(EVADE_DISTANCE)); // +1 block a point
+			case EVADE_MASTERY -> Math.max(percentCap(EVADE_COST_DISCOUNT), percentCap(EVADE_AMMO_BACK));
+			case PROJECTILE_SLOW -> Math.round((PROJECTILE_SLOW_MAX - lastOf(PROJECTILE_SLOW)) / MASTERY_STEP);
+			case SHIELD -> Math.round(lastOf(SHIELD_DURABILITY)); // +1 durability a point
+			case WEAPON_AMMO -> percentCap(MAX_AMMO_BONUS);
+			case WEAPON_DAMAGE -> percentCap(WEAPON_DAMAGE_BONUS);
+			case WEAPON_COOLING -> percentCap(AMMO_REGEN_BONUS);
+			case SEIZE -> percentCap(SEIZE_HEALTH_FRACTION);
+			case LAUNCH_EFFICIENCY -> percentCap(LAUNCH_COST_DISCOUNT);
+			case LAUNCH_PROJECTILES -> percentCap(PROJECTILE_DAMAGE_BONUS);
+			case LAUNCH_POWER -> percentCap(LAUNCH_DAMAGE_BONUS);
+			// The rest have none.
+			default -> 0;
+		};
+	}
+
+	/** Every mastery point the tree can take (the cap on a player's mastery points). */
+	public static final int TOTAL_MASTERY = computeTotalMastery();
+
+	private static int computeTotalMastery() {
+		int total = 0;
+		for (SkillNode node : SkillNode.values()) total += masteryCap(node);
+		return total;
+	}
+
+	private static float lastOf(float[] table) {
+		return table[table.length - 1];
+	}
+
+	private static int lastOf(int[] table) {
+		return table[table.length - 1];
+	}
+
+	private static double lastOf(double[] table) {
+		return table[table.length - 1];
+	}
+
+	/** Points to double a bonus from its level 3 value: as many as it has percent. */
+	private static int percentCap(float[] table) {
+		return percentPoints(lastOf(table));
+	}
+
+	private static int percentPoints(float bonus) {
+		return Math.round(bonus / MASTERY_STEP);
+	}
+
+	/**
+	 * Mastery points in {@code node} that count right now: only while the node is maxed. (Creative
+	 * players count as having the tree maxed, but their mastery is what they really put in.)
+	 */
+	public static int mastery(Player player, SkillNode node) {
+		return level(player, node) >= node.maxLevel ? data(player).mastery(node) : 0;
+	}
+
+	/** Is mastery open (the whole tree maxed, or creative)? */
+	public static boolean masteryOpen(Player player) {
+		return player.isCreative() || data(player).isTreeMaxed();
+	}
+
+	/**
+	 * A percentage bonus with its mastery: {@code base} plus one step per mastery point, but a bonus
+	 * never grows past {@code cap} (a skill with several bonuses raises them all; the smaller ones stop first).
+	 */
+	private static float withMastery(Player player, SkillNode node, float base, float cap) {
+		if (base <= 0f) return base;
+		return Math.min(base + mastery(player, node) * MASTERY_STEP, cap);
+	}
+
+	/** Level bonus of {@code node} plus its mastery, capped at twice the level 3 value. */
+	private static float mastered(Player player, SkillNode node, float[] table) {
+		return withMastery(player, node, value(player, node, table), 2f * lastOf(table));
+	}
+
+	public static boolean canBuyMasteryPoint(Player player) {
+		return masteryOpen(player) && !data(player).masteryPointsFull() && totalXp(player) >= MASTERY_XP_PER_POINT;
+	}
 
 	// ---- Buying points with XP -------------------------------------------------------
 
@@ -128,70 +230,73 @@ public final class SkillTree {
 		return value(table, level(player, node));
 	}
 
-	private static float mastery(Player player, SkillNode mastery, float bonus) {
-		return has(player, mastery) ? bonus : 0f;
+	/** A Core Mastery bonus, raised by its mastery points up to twice its own value. */
+	private static float coreMastery(Player player, float bonus) {
+		return has(player, SkillNode.CORE_MASTERY) ? withMastery(player, SkillNode.CORE_MASTERY, bonus, 2f * bonus) : 0f;
 	}
 
 	// ---- Core ---------------------------------------------------------------------
 
 	/** Extra movement speed, as a fraction (0.8 = 80% faster). */
 	public static float speedBonus(Player player) {
-		return value(player, SkillNode.CORE_SPEED, SPEED_BONUS) + mastery(player, SkillNode.CORE_MASTERY, MASTERY_SPEED_BONUS);
+		return mastered(player, SkillNode.CORE_SPEED, SPEED_BONUS) + coreMastery(player, MASTERY_SPEED_BONUS);
 	}
 
 	public static float maxEnergy(Player player) {
-		float bonus = value(player, SkillNode.CORE_ENERGY, MAX_ENERGY_BONUS) + mastery(player, SkillNode.CORE_MASTERY, MASTERY_MAX_ENERGY_BONUS);
+		float bonus = mastered(player, SkillNode.CORE_ENERGY, MAX_ENERGY_BONUS) + coreMastery(player, MASTERY_MAX_ENERGY_BONUS);
 		return PowerConfig.MAX_ENERGY * (1f + bonus);
 	}
 
 	public static float energyRegenPerTick(Player player) {
-		float bonus = value(player, SkillNode.CORE_ENERGY_REGEN, ENERGY_REGEN_BONUS)
-				+ mastery(player, SkillNode.CORE_MASTERY, MASTERY_ENERGY_REGEN_BONUS);
+		float bonus = mastered(player, SkillNode.CORE_ENERGY_REGEN, ENERGY_REGEN_BONUS)
+				+ coreMastery(player, MASTERY_ENERGY_REGEN_BONUS);
 		return PowerConfig.ENERGY_REGEN_PER_TICK * (1f + bonus);
 	}
 
 	/** Extra max health in health points (2 per heart). */
 	public static float bonusHealth(Player player) {
 		int level = level(player, SkillNode.CORE_HEALTH);
-		return level <= 0 ? 0f : HEALTH_BONUS_HEARTS[Math.min(level, HEALTH_BONUS_HEARTS.length) - 1] * 2f;
+		if (level <= 0) return 0f;
+		return (HEALTH_BONUS_HEARTS[Math.min(level, HEALTH_BONUS_HEARTS.length) - 1] + mastery(player, SkillNode.CORE_HEALTH)) * 2f;
 	}
 
 	// ---- Defensive ----------------------------------------------------------------
 
-	/** Dash length in blocks (0 while Evade is locked). */
+	/** Longest dash in blocks, with the key held all the way (0 while Evade is locked). Mastery adds a block a point. */
 	public static double evadeDistance(Player player) {
 		int level = level(player, SkillNode.EVADE);
-		return level <= 0 ? 0.0 : EVADE_DISTANCE[Math.min(level, EVADE_DISTANCE.length) - 1];
+		return level <= 0 ? 0.0 : EVADE_DISTANCE[Math.min(level, EVADE_DISTANCE.length) - 1] + mastery(player, SkillNode.EVADE);
 	}
 
 	/** Energy for a dash (a parry costs half of it up front, half when it blocks). */
 	public static float evadeCost(Player player) {
-		return PowerConfig.EVADE_COST * (1f - value(player, SkillNode.EVADE_MASTERY, EVADE_COST_DISCOUNT));
+		return PowerConfig.EVADE_COST * (1f - mastered(player, SkillNode.EVADE_MASTERY, EVADE_COST_DISCOUNT));
 	}
 
 	/** Ammo given back by each Evade or parry. */
 	public static float evadeAmmoBack(Player player) {
-		return maxAmmo(player) * value(player, SkillNode.EVADE_MASTERY, EVADE_AMMO_BACK);
+		return maxAmmo(player) * mastered(player, SkillNode.EVADE_MASTERY, EVADE_AMMO_BACK);
 	}
 
 	/** How much slower projectiles flying at the player get (0.6 = 60% slower). */
 	public static float projectileSlow(Player player) {
-		return value(player, SkillNode.PROJECTILE_SLOW, PROJECTILE_SLOW);
+		return withMastery(player, SkillNode.PROJECTILE_SLOW, value(player, SkillNode.PROJECTILE_SLOW, PROJECTILE_SLOW), PROJECTILE_SLOW_MAX);
 	}
 
 	/** Durability of a freshly raised shield. */
 	public static float shieldDurability(Player player) {
-		return value(player, SkillNode.SHIELD, SHIELD_DURABILITY);
+		float durability = value(player, SkillNode.SHIELD, SHIELD_DURABILITY);
+		return durability <= 0f ? 0f : durability + mastery(player, SkillNode.SHIELD);
 	}
 
 	// ---- Weapon -------------------------------------------------------------------
 
 	public static float maxAmmo(Player player) {
-		return PowerConfig.MAX_AMMO * (1f + value(player, SkillNode.WEAPON_AMMO, MAX_AMMO_BONUS));
+		return PowerConfig.MAX_AMMO * (1f + mastered(player, SkillNode.WEAPON_AMMO, MAX_AMMO_BONUS));
 	}
 
 	public static float ammoRegenMultiplier(Player player) {
-		return 1f + value(player, SkillNode.WEAPON_COOLING, AMMO_REGEN_BONUS);
+		return 1f + mastered(player, SkillNode.WEAPON_COOLING, AMMO_REGEN_BONUS);
 	}
 
 	/** False once Weapon cooling is maxed: an empty magazine just refills, no lock-out. */
@@ -205,7 +310,7 @@ public final class SkillTree {
 
 	/** Damage multiplier for every hit of {@code form} (pellets, rounds and blasts). */
 	public static float weaponDamageMultiplier(Player player, WeaponForm form) {
-		float bonus = value(player, SkillNode.WEAPON_DAMAGE, WEAPON_DAMAGE_BONUS);
+		float bonus = mastered(player, SkillNode.WEAPON_DAMAGE, WEAPON_DAMAGE_BONUS);
 		if (form == WeaponForm.CHARGE && hasUltimate(player)) bonus += CHARGE_DAMAGE_BONUS;
 		if (form == WeaponForm.PIERCE && hasUltimate(player)) bonus += PIERCE_DAMAGE_BONUS;
 		float multiplier = 1f + bonus;
@@ -253,18 +358,18 @@ public final class SkillTree {
 
 	/** An enemy at or below this share of its max health can be seized (0 while Seize is locked). */
 	public static float seizeHealthFraction(Player player) {
-		return value(player, SkillNode.SEIZE, SEIZE_HEALTH_FRACTION);
+		return mastered(player, SkillNode.SEIZE, SEIZE_HEALTH_FRACTION);
 	}
 
 	/** Energy per Launch object (also what Cancel Launch refunds). */
 	public static float launchCost(Player player) {
-		return PowerConfig.LAUNCH_COST * (1f - value(player, SkillNode.LAUNCH_EFFICIENCY, LAUNCH_COST_DISCOUNT));
+		return PowerConfig.LAUNCH_COST * (1f - mastered(player, SkillNode.LAUNCH_EFFICIENCY, LAUNCH_COST_DISCOUNT));
 	}
 
 	/** Damage multiplier for a thrown object; caught projectiles get their own bonus on top. */
 	public static float launchDamageMultiplier(Player player, boolean projectile) {
-		float bonus = value(player, SkillNode.LAUNCH_POWER, LAUNCH_DAMAGE_BONUS);
-		if (projectile) bonus += value(player, SkillNode.LAUNCH_PROJECTILES, PROJECTILE_DAMAGE_BONUS);
+		float bonus = mastered(player, SkillNode.LAUNCH_POWER, LAUNCH_DAMAGE_BONUS);
+		if (projectile) bonus += mastered(player, SkillNode.LAUNCH_PROJECTILES, PROJECTILE_DAMAGE_BONUS);
 		return 1f + bonus;
 	}
 }

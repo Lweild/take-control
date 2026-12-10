@@ -86,6 +86,8 @@ public final class Unlocks {
 				}
 			}
 			case EVADE -> {
+				state.dashExtra = 0; // a held key can't grow it back
+				state.dashHeld = false;
 				if (state.dashRemaining > 0) {
 					state.dashRemaining = 0;
 					state.dashStopPending = true;

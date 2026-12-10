@@ -24,7 +24,9 @@ import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Evade: a fast dash (4 / 7 / 10 blocks by skill level) in the direction of the movement keys (or forward).
+ * Evade: a fast dash in the direction of the movement keys (or forward). A tap goes
+ * {@link PowerConfig#EVADE_TAP_DISTANCE} blocks; holding the key keeps it going at the same speed, up to
+ * the player's Evade distance (4 / 7 / 10 blocks by skill level, +1 a mastery point). Same cost either way.
  * Works on the ground, mid-air, while levitating and while holding Launch objects.
  * Walls stop it early.
  * <p>
@@ -61,7 +63,10 @@ public final class EvadeAbility {
 		if (!PowerManager.trySpendEnergy(player, state, SkillTree.evadeCost(player))) return;
 		giveAmmoBack(player, state);
 
-		state.dashRemaining = SkillTree.evadeDistance(player);
+		double distance = SkillTree.evadeDistance(player);
+		state.dashRemaining = Math.min(PowerConfig.EVADE_TAP_DISTANCE, distance);
+		state.dashExtra = distance - state.dashRemaining;
+		state.dashHeld = true;
 		state.dashStopPending = false;
 		state.dashX = dir.x;
 		state.dashZ = dir.z;
@@ -182,11 +187,29 @@ public final class EvadeAbility {
 		return state.dashRemaining > 0 || state.dashStopPending;
 	}
 
+	/** The client let go of the Evade key: the dash finishes its tap distance (or where it has got to) and stops. */
+	public static void release(ServerPlayer player) {
+		PowerManager.get(player).dashHeld = false;
+	}
+
 	public static void tick(ServerPlayer player, PowerState state) {
 		if (state.parryTicks > 0) state.parryTicks--;
 		if (isDashing(state)) {
+			extendDash(state);
 			applyDash(player, state);
 		}
+	}
+
+	/**
+	 * Key still held: top the dash up to a full step for this tick (out of what's left of the
+	 * player's Evade distance), so it carries on at the same speed instead of stopping.
+	 */
+	private static void extendDash(PowerState state) {
+		if (!state.dashHeld || state.dashExtra <= 0 || state.dashRemaining >= PowerConfig.EVADE_SPEED) return;
+		double add = Math.min(PowerConfig.EVADE_SPEED - state.dashRemaining, state.dashExtra);
+		state.dashRemaining += add;
+		state.dashExtra -= add;
+		state.dashStopPending = false;
 	}
 
 	private static void applyDash(ServerPlayer player, PowerState state) {
@@ -202,6 +225,8 @@ public final class EvadeAbility {
 			// Arrived: a little momentum, not a long air-drag slide.
 			player.setDeltaMovement(state.dashX * 0.1, 0.0, state.dashZ * 0.1);
 			state.dashStopPending = false;
+			state.dashHeld = false;
+			state.dashExtra = 0;
 		}
 		// hurtMarked makes the server send this velocity to the client, which owns player movement.
 		player.hurtMarked = true;

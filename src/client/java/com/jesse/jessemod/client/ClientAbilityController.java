@@ -48,6 +48,8 @@ public final class ClientAbilityController {
 	private static LivingEntity seizeCandidate;
 	private static boolean seizeReady;
 	private static int pendingAddClicks;
+	/** A dash was sent and its key hasn't been let go yet (the server keeps the dash going until we say so). */
+	private static boolean evadeHeld;
 
 	/** The block Launch would grab right now (outlined in the world), or null. */
 	public static BlockPos highlightedBlock() {
@@ -107,6 +109,7 @@ public final class ClientAbilityController {
 			glowTargets = List.of();
 			seizeCandidate = null;
 			pendingAddClicks = 0;
+			evadeHeld = false;
 			return;
 		}
 		updateTargets(mc, player, level);
@@ -141,7 +144,7 @@ public final class ClientAbilityController {
 		boolean canAffordLaunch = player.isCreative() || ClientPowerState.energy >= SkillTree.launchCost(player);
 		// Sneak turns Launch into "take a block from the hotbar", so nothing in the world is outlined.
 		// Under the shield there's nothing to grab, throw at or seize.
-		boolean shielded = ShieldAbility.isShielded(player);
+		boolean shielded = ShieldAbility.restricts(player);
 		boolean canGrabMore = held < Unlocks.maxHeld(player) && canAffordLaunch && !player.isSpectator()
 				&& !mc.options.keyShift.isDown() && !shielded;
 
@@ -288,17 +291,23 @@ public final class ClientAbilityController {
 		}
 
 		while (ModKeyMappings.SHIELD.consumeClick()) {
-			// Lowering always works; raising needs the unlock (the server checks too).
+			// Lowering always works; raising needs the unlock (the server checks too). Sneak = the light shield.
 			if (!ShieldAbility.isShielded(player) && Unlocks.refuseIfLocked(player, Unlock.SHIELD)) continue;
-			ClientPlayNetworking.send(new ModPayloads.Shield());
+			ClientPlayNetworking.send(new ModPayloads.Shield(mc.options.keyShift.isDown())); // the key, like the parry: the sneak flag lags
 		}
 
+		// Let go of Evade: the dash stops growing (checked before new presses, so a tap is press then release).
+		if (evadeHeld && !ModKeyMappings.EVADE.isDown()) {
+			evadeHeld = false;
+			ClientPlayNetworking.send(new ModPayloads.EvadeRelease());
+		}
 		while (ModKeyMappings.EVADE.consumeClick()) {
 			Vec3 dir = movementDirection(player);
 			// Sneak + Evade = parry (read here: the server's sneak flag can lag a tick behind the key).
 			boolean parry = mc.options.keyShift.isDown();
 			if (Unlocks.refuseIfLocked(player, parry ? Unlock.PARRY : Unlock.EVADE)) continue;
 			ClientPlayNetworking.send(new ModPayloads.Evade((float) dir.x, (float) dir.z, parry));
+			if (!parry) evadeHeld = true;
 		}
 	}
 

@@ -38,6 +38,8 @@ import net.minecraft.world.phys.Vec3;
  *   <li>It's a purely defensive stance: while it's up you can't use items (eat, aim or fire the
  *       weapon, place blocks...), Launch, Seize or melee, but you can still move, levitate, evade,
  *       mine and open doors. Launch objects you already hold stay up until it drops.</li>
+ *   <li>Sneak + Shield raises a light shield instead: the same cost for {@link #LIGHT_FRACTION} of the
+ *       durability, none of the restrictions, and no refund when you lower it.</li>
  * </ul>
  * The durability lives in the synced {@link ModAttachments#SHIELD} attachment, so it is the
  * one source of truth for the server's checks, every client's bubble and the owner's HUD.
@@ -45,11 +47,18 @@ import net.minecraft.world.phys.Vec3;
 public final class ShieldAbility {
 	private ShieldAbility() {}
 
-	/** A raised shield: durability {@code left} out of the {@code max} it was raised with. */
-	public record Charge(float left, float max) {
+	/** Share of the Shield's durability a light shield (Sneak + Shield) gets. */
+	public static final float LIGHT_FRACTION = 0.2f;
+
+	/**
+	 * A raised shield: durability {@code left} out of the {@code max} it was raised with. A
+	 * {@code light} one (Sneak + Shield) doesn't stop you doing anything and gives nothing back when lowered.
+	 */
+	public record Charge(float left, float max, boolean light) {
 		public static final StreamCodec<ByteBuf, Charge> STREAM_CODEC = StreamCodec.composite(
 				ByteBufCodecs.FLOAT, Charge::left,
 				ByteBufCodecs.FLOAT, Charge::max,
+				ByteBufCodecs.BOOL, Charge::light,
 				Charge::new);
 	}
 
@@ -71,37 +80,54 @@ public final class ShieldAbility {
 		return max > 0f ? Math.clamp(durability(player) / max, 0f, 1f) : 0f;
 	}
 
+	/** Any shield up, light or not (it soaks up damage). */
 	public static boolean isShielded(Player player) {
 		return player != null && durability(player) > 0f;
 	}
 
+	/** Is the shield up a light one (Sneak + Shield)? Both sides. */
+	public static boolean isLight(Player player) {
+		Charge charge = player == null ? null : player.getAttached(ModAttachments.SHIELD);
+		return charge != null && charge.light();
+	}
+
+	/** A full shield is up: the defensive stance, no attacking or using items. (A light shield restricts nothing.) */
+	public static boolean restricts(Player player) {
+		return isShielded(player) && !isLight(player);
+	}
+
 	/**
-	 * Under the shield you can't attack: no items, weapon, Launch, Seize or melee. If the shield is up,
+	 * Under a full shield you can't attack: no items, weapon, Launch, Seize or melee. If one is up,
 	 * tells the player why (on the client this shows locally) and returns true: the action must stop.
 	 */
 	public static boolean refuseIfShielded(Player player) {
-		if (!isShielded(player)) return false;
+		if (!restricts(player)) return false;
 		player.sendOverlayMessage(Component.translatable("message.jessemod.shield_up").withStyle(ChatFormatting.AQUA));
 		return true;
 	}
 
-	/** Shield key: raise the shield, or lower it (with a refund) if it's already up. */
-	public static void toggle(ServerPlayer player) {
+	/**
+	 * Shield key: raise the shield (a light one with {@code light}: Sneak held), or lower it if it's
+	 * already up (a full one refunds energy for the durability left, a light one nothing).
+	 */
+	public static void toggle(ServerPlayer player, boolean light) {
 		if (player.isSpectator() || !player.isAlive()) return;
 		PowerState state = PowerManager.get(player);
 		float left = durability(player);
 		if (left > 0f) {
-			lower(player, state, left);
+			lower(player, state, left, false);
 			return;
 		}
 		// Lowering is always allowed (it may have been locked while up); raising needs the unlock.
 		if (Unlocks.refuseIfLocked(player, Unlock.SHIELD)) return;
-		float durability = SkillTree.shieldDurability(player);
+		float durability = SkillTree.shieldDurability(player) * (light ? LIGHT_FRACTION : 1f);
 		if (durability <= 0f || !PowerManager.trySpendEnergy(player, state, PowerConfig.SHIELD_COST)) return;
-		player.setAttached(ModAttachments.SHIELD, new Charge(durability, durability));
-		// No finishing that bite or bow draw under the shield, and a held trigger is dropped.
-		player.stopUsingItem();
-		state.triggerHeld = false;
+		player.setAttached(ModAttachments.SHIELD, new Charge(durability, durability, light));
+		if (!light) {
+			// No finishing that bite or bow draw under the shield, and a held trigger is dropped.
+			player.stopUsingItem();
+			state.triggerHeld = false;
+		}
 
 		ServerLevel level = player.level();
 		Vec3 c = player.getBoundingBox().getCenter();
@@ -109,9 +135,9 @@ public final class ShieldAbility {
 		level.playSound(null, c.x, c.y, c.z, SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 0.8f, 1.8f);
 	}
 
-	/** Takes the shield down as if it were at full durability (full energy back), e.g. when Shield gets locked. */
+	/** Takes the shield down as if it were at full durability (full energy back, light or not), e.g. when Shield gets locked. */
 	public static void lowerWithFullRefund(ServerPlayer player) {
-		if (isShielded(player)) lower(player, PowerManager.get(player), maxDurability(player));
+		if (isShielded(player)) lower(player, PowerManager.get(player), maxDurability(player), true);
 	}
 
 	/**
@@ -121,15 +147,17 @@ public final class ShieldAbility {
 	public static void clampToMax(ServerPlayer player) {
 		Charge charge = player.getAttached(ModAttachments.SHIELD);
 		float max = SkillTree.shieldDurability(player);
+		if (charge != null && charge.light()) max *= LIGHT_FRACTION;
 		if (charge == null || max <= 0f || charge.max() <= max) return;
-		player.setAttached(ModAttachments.SHIELD, new Charge(Math.min(charge.left(), max), max));
+		player.setAttached(ModAttachments.SHIELD, new Charge(Math.min(charge.left(), max), max, charge.light()));
 	}
 
-	/** Lowered on purpose: refund the share of the cost that the durability left is worth. */
-	private static void lower(ServerPlayer player, PowerState state, float left) {
+	/** Lowered on purpose: refund the share of the cost that the durability left is worth (nothing for a light shield). */
+	private static void lower(ServerPlayer player, PowerState state, float left, boolean evenLight) {
 		float max = maxDurability(player);
+		boolean light = isLight(player);
 		player.removeAttached(ModAttachments.SHIELD);
-		if (!player.isCreative() && max > 0f) {
+		if (!player.isCreative() && max > 0f && (!light || evenLight)) {
 			PowerManager.refundEnergy(player, state, PowerConfig.SHIELD_COST * Math.min(1f, left / max));
 		}
 		Vec3 c = player.getBoundingBox().getCenter();
@@ -176,7 +204,7 @@ public final class ShieldAbility {
 		if (absorbed >= left) {
 			shatter(player); // the whole hit is absorbed, nothing carries over
 		} else {
-			player.setAttached(ModAttachments.SHIELD, new Charge(left - absorbed, maxDurability(player)));
+			player.setAttached(ModAttachments.SHIELD, new Charge(left - absorbed, maxDurability(player), isLight(player)));
 			hitFeedback(player, source);
 		}
 		return false;
@@ -195,14 +223,14 @@ public final class ShieldAbility {
 		level.playSound(null, at.x, at.y, at.z, SoundEvents.AMETHYST_BLOCK_HIT, SoundSource.PLAYERS, 1.2f, 1.5f);
 	}
 
-	/** Per tick: the shield can't survive spectator mode, and nothing is used while it's up. */
+	/** Per tick: the shield can't survive spectator mode, and nothing is used while a full one is up. */
 	public static void tick(ServerPlayer player) {
 		if (!isShielded(player)) return;
 		if (player.isSpectator()) {
 			player.removeAttached(ModAttachments.SHIELD);
 			return;
 		}
-		if (player.isUsingItem()) player.stopUsingItem();
+		if (player.isUsingItem() && !isLight(player)) player.stopUsingItem();
 	}
 
 	/** On death the bubble goes with you (the respawned player starts without one anyway). */

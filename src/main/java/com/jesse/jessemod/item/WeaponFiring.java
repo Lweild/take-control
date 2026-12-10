@@ -55,7 +55,7 @@ public final class WeaponFiring {
 	public static void onTrigger(ServerPlayer player, boolean down) {
 		PowerState state = PowerManager.get(player);
 		ItemStack stack = player.getMainHandItem();
-		if (!(stack.getItem() instanceof ServiceWeaponItem) || ShieldAbility.isShielded(player)) {
+		if (!(stack.getItem() instanceof ServiceWeaponItem) || ShieldAbility.restricts(player)) {
 			state.triggerHeld = false;
 			return;
 		}
@@ -90,7 +90,7 @@ public final class WeaponFiring {
 
 		ItemStack stack = player.getMainHandItem();
 		if (!(stack.getItem() instanceof ServiceWeaponItem) || ServiceWeaponItem.getForm(stack) != state.triggerForm
-				|| !player.isAlive() || ShieldAbility.isShielded(player)) {
+				|| !player.isAlive() || ShieldAbility.restricts(player)) {
 			state.triggerHeld = false; // swapped item / form / died / shield up: drop the shot
 			return;
 		}

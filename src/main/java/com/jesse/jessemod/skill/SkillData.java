@@ -11,54 +11,80 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * One player's skill tree: the level of every node plus the ability points not spent yet.
- * Immutable; every change makes a new copy (it lives in a synced attachment, which must be
- * set again to sync). Spent + unspent points never exceed {@link SkillNode#TOTAL_LEVELS}.
+ * One player's skill tree: the level of every node plus the ability points not spent yet, and the
+ * mastery that opens once the whole tree is maxed (mastery levels per node, unspent mastery points,
+ * and the hostile kills counted toward the next one). Immutable; every change makes a new copy (it
+ * lives in a synced attachment, which must be set again to sync). Spent + unspent points never
+ * exceed {@link SkillNode#TOTAL_LEVELS}, and the same goes for mastery and {@link SkillTree#TOTAL_MASTERY}.
  */
 public final class SkillData {
-	public static final SkillData EMPTY = new SkillData(new byte[SkillNode.values().length], 0);
+	public static final SkillData EMPTY = new SkillData(new byte[SkillNode.values().length], 0, new byte[SkillNode.values().length], 0, 0);
 
 	/** Saved form: node ids to levels, so reordering the enum never scrambles saves; unknown ids are dropped. */
 	public static final Codec<SkillData> CODEC = RecordCodecBuilder.create(i -> i.group(
-			Codec.unboundedMap(Codec.STRING, Codec.INT).optionalFieldOf("levels", Map.of()).forGetter(SkillData::levelsById),
-			Codec.INT.optionalFieldOf("points", 0).forGetter(SkillData::points)
+			Codec.unboundedMap(Codec.STRING, Codec.INT).optionalFieldOf("levels", Map.of()).forGetter(data -> byId(data.levels)),
+			Codec.INT.optionalFieldOf("points", 0).forGetter(SkillData::points),
+			Codec.unboundedMap(Codec.STRING, Codec.INT).optionalFieldOf("mastery", Map.of()).forGetter(data -> byId(data.mastery)),
+			Codec.INT.optionalFieldOf("mastery_points", 0).forGetter(SkillData::masteryPoints),
+			Codec.INT.optionalFieldOf("mastery_kills", 0).forGetter(SkillData::masteryKills)
 	).apply(i, SkillData::fromSaved));
 
 	/** Network form: levels by ordinal (client and server run the same mod version). */
 	public static final StreamCodec<ByteBuf, SkillData> STREAM_CODEC = StreamCodec.composite(
 			ByteBufCodecs.BYTE_ARRAY, data -> data.levels.clone(),
 			ByteBufCodecs.VAR_INT, SkillData::points,
+			ByteBufCodecs.BYTE_ARRAY, data -> data.mastery.clone(),
+			ByteBufCodecs.VAR_INT, SkillData::masteryPoints,
+			ByteBufCodecs.VAR_INT, SkillData::masteryKills,
 			SkillData::new);
 
 	/** Level of each node, indexed by {@link SkillNode#ordinal()}. Never modified after construction. */
 	private final byte[] levels;
 	private final int points;
+	/** Mastery level of each node (0..{@link SkillTree#masteryCap}), by ordinal. Never modified after construction. */
+	private final byte[] mastery;
+	private final int masteryPoints;
+	/** Hostile kills toward the next mastery point (0..{@link SkillTree#MASTERY_KILLS_PER_POINT} - 1). */
+	private final int masteryKills;
 
-	private SkillData(byte[] levels, int points) {
+	private SkillData(byte[] levels, int points, byte[] mastery, int masteryPoints, int masteryKills) {
 		byte[] fixed = new byte[SkillNode.values().length];
+		byte[] fixedMastery = new byte[SkillNode.values().length];
 		int spent = 0;
+		int masterySpent = 0;
 		for (SkillNode node : SkillNode.values()) {
 			int level = node.ordinal() < levels.length ? levels[node.ordinal()] : 0;
 			fixed[node.ordinal()] = (byte) Math.clamp(level, 0, node.maxLevel);
 			spent += fixed[node.ordinal()];
+			int m = node.ordinal() < mastery.length ? mastery[node.ordinal()] : 0;
+			fixedMastery[node.ordinal()] = (byte) Math.clamp(m, 0, SkillTree.masteryCap(node));
+			masterySpent += fixedMastery[node.ordinal()];
 		}
 		this.levels = fixed;
 		this.points = Math.clamp(points, 0, SkillNode.TOTAL_LEVELS - spent);
+		this.mastery = fixedMastery;
+		this.masteryPoints = Math.clamp(masteryPoints, 0, SkillTree.TOTAL_MASTERY - masterySpent);
+		this.masteryKills = Math.clamp(masteryKills, 0, SkillTree.MASTERY_KILLS_PER_POINT - 1);
 	}
 
-	private static SkillData fromSaved(Map<String, Integer> byId, int points) {
-		byte[] levels = new byte[SkillNode.values().length];
-		byId.forEach((id, level) -> {
+	private static SkillData fromSaved(Map<String, Integer> levelsById, int points, Map<String, Integer> masteryById,
+									   int masteryPoints, int masteryKills) {
+		return new SkillData(fromId(levelsById), points, fromId(masteryById), masteryPoints, masteryKills);
+	}
+
+	private static byte[] fromId(Map<String, Integer> byId) {
+		byte[] values = new byte[SkillNode.values().length];
+		byId.forEach((id, value) -> {
 			SkillNode node = SkillNode.byId(id);
-			if (node != null) levels[node.ordinal()] = (byte) Math.clamp(level, 0, node.maxLevel);
+			if (node != null) values[node.ordinal()] = (byte) Math.clamp(value, 0, Byte.MAX_VALUE);
 		});
-		return new SkillData(levels, points);
+		return values;
 	}
 
-	private Map<String, Integer> levelsById() {
+	private static Map<String, Integer> byId(byte[] values) {
 		Map<String, Integer> map = new LinkedHashMap<>();
 		for (SkillNode node : SkillNode.values()) {
-			if (level(node) > 0) map.put(node.getSerializedName(), level(node));
+			if (values[node.ordinal()] > 0) map.put(node.getSerializedName(), (int) values[node.ordinal()]);
 		}
 		return map;
 	}
@@ -85,8 +111,13 @@ public final class SkillData {
 		return spent;
 	}
 
+	/** Every node at max level: mastery is open. */
+	public boolean isTreeMaxed() {
+		return spent() >= SkillNode.TOTAL_LEVELS;
+	}
+
 	public boolean isEmpty() {
-		return points == 0 && spent() == 0;
+		return points == 0 && spent() == 0 && masteryPoints == 0 && masterySpent() == 0 && masteryKills == 0;
 	}
 
 	/** Every node on the way to this one is at max level (node 0, the centre, always is). */
@@ -102,51 +133,123 @@ public final class SkillData {
 		return points > 0 && !isMaxed(node) && prerequisitesMet(node);
 	}
 
+	// ---- Mastery queries --------------------------------------------------------
+
+	/** Mastery points put into {@code node} (whether or not they count right now; see {@link SkillTree#mastery}). */
+	public int mastery(SkillNode node) {
+		return mastery[node.ordinal()];
+	}
+
+	public int masteryPoints() {
+		return masteryPoints;
+	}
+
+	public int masteryKills() {
+		return masteryKills;
+	}
+
+	public int masterySpent() {
+		int spent = 0;
+		for (byte m : mastery) spent += m;
+		return spent;
+	}
+
+	public boolean isMasteryMaxed(SkillNode node) {
+		return mastery(node) >= SkillTree.masteryCap(node);
+	}
+
+	/** Room for another mastery point (spent + unspent below everything mastery can take)? */
+	public boolean masteryPointsFull() {
+		return masterySpent() + masteryPoints >= SkillTree.TOTAL_MASTERY;
+	}
+
+	/**
+	 * Could one mastery point go into {@code node} right now? Needs the whole tree maxed
+	 * ({@code treeMaxed}: the caller passes it so creative players count as maxed).
+	 */
+	public boolean canUpgradeMastery(SkillNode node, boolean treeMaxed) {
+		return treeMaxed && masteryPoints > 0 && SkillTree.masteryCap(node) > 0 && !isMasteryMaxed(node);
+	}
+
 	// ---- Changes (each returns a new copy) ---------------------------------------
 
 	/** One more level of {@code node} for one point. Call only when {@link #canUpgrade} is true. */
 	public SkillData upgrade(SkillNode node) {
 		byte[] next = levels.clone();
 		next[node.ordinal()]++;
-		return new SkillData(next, points - 1);
+		return new SkillData(next, points - 1, mastery, masteryPoints, masteryKills);
 	}
 
-	/** Every level back as points. */
+	/** Every level back as points, and every mastery level back as mastery points (kept for when the tree is maxed again). */
 	public SkillData reset() {
-		return new SkillData(new byte[levels.length], points + spent());
+		return new SkillData(new byte[levels.length], points + spent(), new byte[mastery.length],
+				masteryPoints + masterySpent(), masteryKills);
 	}
 
 	/** Unspent points, clamped so spent + unspent stays within the tree's total. */
 	public SkillData withPoints(int newPoints) {
-		return new SkillData(levels, newPoints);
+		return new SkillData(levels, newPoints, mastery, masteryPoints, masteryKills);
 	}
 
 	/** Sets a level directly (operator command): no prerequisites, no points spent. */
 	public SkillData withLevel(SkillNode node, int level) {
 		byte[] next = levels.clone();
 		next[node.ordinal()] = (byte) Math.clamp(level, 0, node.maxLevel);
-		return new SkillData(next, points);
+		return new SkillData(next, points, mastery, masteryPoints, masteryKills);
 	}
 
-	/** Every node at max level, nothing left to spend. */
+	/** One more mastery level of {@code node} for one mastery point. Call only when {@link #canUpgradeMastery} is true. */
+	public SkillData upgradeMastery(SkillNode node) {
+		byte[] next = mastery.clone();
+		next[node.ordinal()]++;
+		return new SkillData(levels, points, next, masteryPoints - 1, masteryKills);
+	}
+
+	/** Unspent mastery points, clamped so spent + unspent stays within {@link SkillTree#TOTAL_MASTERY}. */
+	public SkillData withMasteryPoints(int newPoints) {
+		return new SkillData(levels, points, mastery, newPoints, masteryKills);
+	}
+
+	/** Sets a mastery level directly (operator command), clamped to the node's cap. */
+	public SkillData withMastery(SkillNode node, int level) {
+		byte[] next = mastery.clone();
+		next[node.ordinal()] = (byte) Math.clamp(level, 0, SkillTree.masteryCap(node));
+		return new SkillData(levels, points, next, masteryPoints, masteryKills);
+	}
+
+	/** One more hostile kill: every {@link SkillTree#MASTERY_KILLS_PER_POINT} kills become a mastery point. */
+	public SkillData addMasteryKill() {
+		int kills = masteryKills + 1;
+		if (kills < SkillTree.MASTERY_KILLS_PER_POINT) return new SkillData(levels, points, mastery, masteryPoints, kills);
+		return new SkillData(levels, points, mastery, masteryPoints + 1, 0);
+	}
+
+	/** Every node at max level, nothing left to spend (mastery kept). */
+	public SkillData withTreeMaxed() {
+		byte[] next = new byte[SkillNode.values().length];
+		for (SkillNode node : SkillNode.values()) next[node.ordinal()] = (byte) node.maxLevel;
+		return new SkillData(next, 0, mastery, masteryPoints, masteryKills);
+	}
+
+	/** Every node at max level, nothing left to spend, no mastery. */
 	public static SkillData maxed() {
-		byte[] levels = new byte[SkillNode.values().length];
-		for (SkillNode node : SkillNode.values()) levels[node.ordinal()] = (byte) node.maxLevel;
-		return new SkillData(levels, 0);
+		return EMPTY.withTreeMaxed();
 	}
 
 	@Override
 	public boolean equals(Object o) {
-		return o instanceof SkillData other && points == other.points && Arrays.equals(levels, other.levels);
+		return o instanceof SkillData other && points == other.points && Arrays.equals(levels, other.levels)
+				&& masteryPoints == other.masteryPoints && masteryKills == other.masteryKills && Arrays.equals(mastery, other.mastery);
 	}
 
 	@Override
 	public int hashCode() {
-		return 31 * Arrays.hashCode(levels) + points;
+		return ((31 * Arrays.hashCode(levels) + points) * 31 + Arrays.hashCode(mastery)) * 31 + masteryPoints * 64 + masteryKills;
 	}
 
 	@Override
 	public String toString() {
-		return "SkillData" + levelsById() + " points=" + points;
+		return "SkillData" + byId(levels) + " points=" + points + " mastery=" + byId(mastery)
+				+ " masteryPoints=" + masteryPoints + " masteryKills=" + masteryKills;
 	}
 }

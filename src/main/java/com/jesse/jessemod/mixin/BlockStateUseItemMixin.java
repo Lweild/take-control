@@ -23,6 +23,6 @@ public abstract class BlockStateUseItemMixin {
 	@Inject(method = "useItemOn", at = @At("HEAD"), cancellable = true)
 	private void jessemod$emptyHandUnderShield(ItemStack stack, Level level, Player player, InteractionHand hand,
 											   BlockHitResult hit, CallbackInfoReturnable<InteractionResult> cir) {
-		if (!stack.isEmpty() && ShieldAbility.isShielded(player)) cir.setReturnValue(InteractionResult.TRY_WITH_EMPTY_HAND);
+		if (!stack.isEmpty() && ShieldAbility.restricts(player)) cir.setReturnValue(InteractionResult.TRY_WITH_EMPTY_HAND);
 	}
 }

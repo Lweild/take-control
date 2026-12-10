@@ -143,6 +143,17 @@ public final class ModPayloads {
 		}
 	}
 
+	/** Evade key released: the dash stops growing (a dash keeps going while the key is held). */
+	public record EvadeRelease() implements CustomPacketPayload {
+		public static final Type<EvadeRelease> TYPE = payloadType("evade_release");
+		public static final StreamCodec<RegistryFriendlyByteBuf, EvadeRelease> CODEC = StreamCodec.unit(new EvadeRelease());
+
+		@Override
+		public Type<EvadeRelease> type() {
+			return TYPE;
+		}
+	}
+
 	/** Recall key: bring the soulbound weapon back if it isn't in the inventory. */
 	public record Recall() implements CustomPacketPayload {
 		public static final Type<Recall> TYPE = payloadType("recall");
@@ -154,10 +165,11 @@ public final class ModPayloads {
 		}
 	}
 
-	/** Shield key: raise the shield, or lower it if it's up. */
-	public record Shield() implements CustomPacketPayload {
+	/** Shield key: raise the shield (with Sneak held, the light one: 20% durability, no restrictions), or lower it if it's up. */
+	public record Shield(boolean light) implements CustomPacketPayload {
 		public static final Type<Shield> TYPE = payloadType("shield");
-		public static final StreamCodec<RegistryFriendlyByteBuf, Shield> CODEC = StreamCodec.unit(new Shield());
+		public static final StreamCodec<RegistryFriendlyByteBuf, Shield> CODEC =
+				StreamCodec.composite(ByteBufCodecs.BOOL, Shield::light, Shield::new);
 
 		@Override
 		public Type<Shield> type() {
@@ -176,11 +188,13 @@ public final class ModPayloads {
 		}
 	}
 
-	/** Skill tree screen: spend one ability point on this node (SkillNode ordinal). */
-	public record SpendSkillPoint(int node) implements CustomPacketPayload {
+	/** Skill tree screen: spend one ability point (or, with {@code mastery}, one mastery point) on this node (SkillNode ordinal). */
+	public record SpendSkillPoint(int node, boolean mastery) implements CustomPacketPayload {
 		public static final Type<SpendSkillPoint> TYPE = payloadType("spend_skill_point");
-		public static final StreamCodec<RegistryFriendlyByteBuf, SpendSkillPoint> CODEC =
-				StreamCodec.composite(ByteBufCodecs.VAR_INT, SpendSkillPoint::node, SpendSkillPoint::new);
+		public static final StreamCodec<RegistryFriendlyByteBuf, SpendSkillPoint> CODEC = StreamCodec.composite(
+				ByteBufCodecs.VAR_INT, SpendSkillPoint::node,
+				ByteBufCodecs.BOOL, SpendSkillPoint::mastery,
+				SpendSkillPoint::new);
 
 		@Override
 		public Type<SpendSkillPoint> type() {
@@ -188,10 +202,11 @@ public final class ModPayloads {
 		}
 	}
 
-	/** Skill tree screen's Buy button: trade XP for one ability point. */
-	public record BuySkillPoint() implements CustomPacketPayload {
+	/** Skill tree screen's Buy button: trade XP for one ability point (or, with {@code mastery}, one mastery point). */
+	public record BuySkillPoint(boolean mastery) implements CustomPacketPayload {
 		public static final Type<BuySkillPoint> TYPE = payloadType("buy_skill_point");
-		public static final StreamCodec<RegistryFriendlyByteBuf, BuySkillPoint> CODEC = StreamCodec.unit(new BuySkillPoint());
+		public static final StreamCodec<RegistryFriendlyByteBuf, BuySkillPoint> CODEC =
+				StreamCodec.composite(ByteBufCodecs.BOOL, BuySkillPoint::mastery, BuySkillPoint::new);
 
 		@Override
 		public Type<BuySkillPoint> type() {

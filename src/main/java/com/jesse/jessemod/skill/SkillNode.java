@@ -33,7 +33,7 @@ public enum SkillNode implements StringRepresentable {
 	CORE_MASTERY(SkillBranch.CORE, 5, 1, "core_mastery"),
 
 	// ---- Defensive ----
-	/** Unlocks Evade: 4 / 7 / 10 blocks. */
+	/** Unlocks Evade: up to 4 / 7 / 10 blocks with the key held (a tap goes 4). Mastery: +1 block a point. */
 	EVADE(SkillBranch.DEFENSIVE, 1, 3, "evade"),
 	/** Evade (and parry) cost -10 / 20 / 30%, and each one gives back 3 / 6 / 10% of max ammo. */
 	EVADE_MASTERY(SkillBranch.DEFENSIVE, 2, 3, "evade_mastery"),

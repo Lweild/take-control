@@ -39,6 +39,10 @@ import java.util.Map;
  * Clicking a node that can be upgraded asks the server to spend a point; the screen just draws
  * the synced {@link SkillData}, so it updates itself when the server answers. The whole tree is
  * laid out in fixed "tree units" and scaled down to fit small windows.
+ * <p>
+ * Mastery shares the screen: once the tree is maxed, the header shows mastery points, the Buy button
+ * buys mastery points instead, clicking a skill with mastery spends one there, and a gold bar under
+ * each such skill shows how far its mastery has gone.
  */
 public class SkillTreeScreen extends Screen {
 	/** Distance between neighbouring nodes of a branch, centre to centre, in tree units (pixels at scale 1). */
@@ -57,7 +61,7 @@ public class SkillTreeScreen extends Screen {
 	private static final int TREE_HALF_HEIGHT = REACH + HALF + 20;
 	/** Gap between node 5 and its branch name. */
 	private static final int LABEL_GAP = 5;
-	private static final int HEADER = 34;
+	private static final int HEADER = 44;
 	private static final int FOOTER = 32;
 	/** Ticks the Reset button waits for its confirming second click. */
 	private static final int RESET_CONFIRM_TICKS = 60;
@@ -69,6 +73,7 @@ public class SkillTreeScreen extends Screen {
 	private static final int COLOR_PIP_EMPTY = 0xFF2A2E35;
 	private static final int COLOR_TEXT = 0xFFFFFFFF;
 	private static final int COLOR_SUBTEXT = 0xFFB0B8C0;
+	private static final int COLOR_MASTERY = 0xFFFFC23A;
 
 	private static final Map<SkillNode, ItemStack> ICONS = new EnumMap<>(SkillNode.class);
 
@@ -76,6 +81,8 @@ public class SkillTreeScreen extends Screen {
 	private Button buyButton;
 	/** XP the Buy button's tooltip was last built for (rebuilt only when it changes). */
 	private int buyTooltipXp = -1;
+	/** Whether the Buy button currently buys mastery points (it switches once no more ability points can be had). */
+	private boolean buyingMastery;
 	private int resetConfirm;
 	private float scale = 1f;
 	private int centerX;
@@ -169,7 +176,8 @@ public class SkillTreeScreen extends Screen {
 
 		int buttonY = height - FOOTER + 6;
 		buyButton = addRenderableWidget(Button.builder(Component.translatable("screen.jessemod.skill_tree.buy", SkillTree.XP_PER_POINT),
-				b -> ClientPlayNetworking.send(new ModPayloads.BuySkillPoint())).bounds(width / 2 - 154, buttonY, 100, 20).build());
+				b -> ClientPlayNetworking.send(new ModPayloads.BuySkillPoint(buyingMastery))).bounds(width / 2 - 154, buttonY, 100, 20).build());
+		buyTooltipXp = -1;
 		resetButton = addRenderableWidget(Button.builder(Component.translatable("screen.jessemod.skill_tree.reset"), b -> onReset())
 				.bounds(width / 2 - 50, buttonY, 100, 20).build());
 		addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
@@ -191,22 +199,37 @@ public class SkillTreeScreen extends Screen {
 
 	private void updateResetButton() {
 		LocalPlayer player = minecraft.player;
-		resetButton.active = player != null && SkillTree.data(player).spent() > 0;
+		resetButton.active = player != null && (SkillTree.data(player).spent() > 0 || SkillTree.data(player).masterySpent() > 0);
 		resetButton.setMessage(resetConfirm > 0
 				? Component.translatable("screen.jessemod.skill_tree.reset_confirm").withStyle(ChatFormatting.RED)
 				: Component.translatable("screen.jessemod.skill_tree.reset"));
 	}
 
-	/** Buy: active when the trade would go through; the tooltip explains the cost and what you have. */
+	/**
+	 * Buy: active when the trade would go through; the tooltip explains the cost and what you have.
+	 * Once every ability point is had and mastery is open, it buys mastery points instead.
+	 */
 	private void updateBuyButton() {
 		LocalPlayer player = minecraft.player;
 		if (player == null) return;
-		buyButton.active = SkillTree.canBuyPoint(player);
+		SkillData data = SkillTree.data(player);
+		boolean mastery = SkillTree.masteryOpen(player) && data.spent() + data.points() >= SkillNode.TOTAL_LEVELS;
+		if (mastery != buyingMastery) {
+			buyingMastery = mastery;
+			buyTooltipXp = -1;
+			buyButton.setMessage(mastery
+					? Component.translatable("screen.jessemod.skill_tree.buy_mastery", SkillTree.MASTERY_XP_PER_POINT)
+					: Component.translatable("screen.jessemod.skill_tree.buy", SkillTree.XP_PER_POINT));
+		}
+		buyButton.active = mastery ? SkillTree.canBuyMasteryPoint(player) : SkillTree.canBuyPoint(player);
 		int xp = SkillTree.totalXp(player);
 		if (xp != buyTooltipXp) {
 			buyTooltipXp = xp;
-			buyButton.setTooltip(Tooltip.create(Component.translatable("screen.jessemod.skill_tree.buy.tooltip",
-					SkillTree.XP_PER_POINT, SkillTree.XP_LEVELS_PER_POINT, xp)));
+			buyButton.setTooltip(Tooltip.create(mastery
+					? Component.translatable("screen.jessemod.skill_tree.buy_mastery.tooltip",
+							SkillTree.MASTERY_XP_PER_POINT, SkillTree.MASTERY_KILLS_PER_POINT, xp)
+					: Component.translatable("screen.jessemod.skill_tree.buy.tooltip",
+							SkillTree.XP_PER_POINT, SkillTree.XP_LEVELS_PER_POINT, xp)));
 		}
 	}
 
@@ -255,14 +278,21 @@ public class SkillTreeScreen extends Screen {
 			SkillNode node = nodeAt(event.x(), event.y());
 			if (node != null) {
 				// Only ask when it can work; the tooltip already says why it can't.
-				if (SkillTree.data(minecraft.player).canUpgrade(node)) {
-					ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(node.ordinal()));
+				SkillData data = SkillTree.data(minecraft.player);
+				boolean level = data.canUpgrade(node);
+				if (level || canMaster(minecraft.player, data, node)) {
+					ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(node.ordinal(), !level));
 					minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1f));
 				}
 				return true;
 			}
 		}
 		return super.mouseClicked(event, doubleClick);
+	}
+
+	/** Can a mastery point go into this node now (mastery open, a point to spend, room left)? */
+	private static boolean canMaster(LocalPlayer player, SkillData data, SkillNode node) {
+		return data.canUpgradeMastery(node, SkillTree.masteryOpen(player));
 	}
 
 	// ---- Drawing ------------------------------------------------------------------
@@ -283,14 +313,17 @@ public class SkillTreeScreen extends Screen {
 		for (SkillNode node : SkillNode.values()) drawLink(g, data, node);
 		drawCenter(g);
 		SkillNode hovered = nodeAt(mouseX, mouseY);
-		for (SkillNode node : SkillNode.values()) drawNodeBox(g, data, node, node == hovered, time);
+		boolean masteryOpen = SkillTree.masteryOpen(player);
+		for (SkillNode node : SkillNode.values()) {
+			drawNodeBox(g, data, node, node == hovered, time, masteryOpen && canMaster(player, data, node));
+		}
 		for (SkillNode node : SkillNode.values()) {
 			int[] p = position(node);
 			g.item(icon(node), p[0] - 8, p[1] - 8);
 		}
 		// Items render in their own pass: start a new layer so the dimming and pips land on top.
 		g.nextStratum();
-		for (SkillNode node : SkillNode.values()) drawNodeOverlay(g, data, node);
+		for (SkillNode node : SkillNode.values()) drawNodeOverlay(g, data, node, masteryOpen);
 		for (SkillBranch branch : SkillBranch.values()) drawBranchLabel(g, branch);
 		pose.popMatrix();
 
@@ -311,6 +344,13 @@ public class SkillTreeScreen extends Screen {
 				Component.literal(Integer.toString(data.points())).withStyle(data.points() > 0 ? ChatFormatting.GREEN : ChatFormatting.GRAY),
 				data.spent(), SkillNode.TOTAL_LEVELS);
 		g.centeredText(font, points, width / 2, 18, COLOR_SUBTEXT);
+		if (SkillTree.masteryOpen(player) || data.masteryPoints() > 0 || data.masterySpent() > 0) {
+			Component mastery = Component.translatable("screen.jessemod.skill_tree.mastery_points",
+					Component.literal(Integer.toString(data.masteryPoints())).withStyle(data.masteryPoints() > 0 ? ChatFormatting.GREEN : ChatFormatting.GRAY),
+					data.masterySpent(), SkillTree.TOTAL_MASTERY,
+					SkillTree.MASTERY_KILLS_PER_POINT - data.masteryKills());
+			g.centeredText(font, mastery, width / 2, 29, SkillTree.masteryOpen(player) ? COLOR_MASTERY : COLOR_SUBTEXT);
+		}
 		if (player.isCreative()) {
 			g.text(font, Component.translatable("screen.jessemod.skill_tree.creative"), 6, 6, 0xFFFFD060);
 		}
@@ -355,13 +395,18 @@ public class SkillTreeScreen extends Screen {
 		g.item(new ItemStack(Items.ENDER_EYE), -8, -8);
 	}
 
-	private static void drawNodeBox(GuiGraphicsExtractor g, SkillData data, SkillNode node, boolean hovered, float time) {
+	private static void drawNodeBox(GuiGraphicsExtractor g, SkillData data, SkillNode node, boolean hovered, float time,
+									boolean masterable) {
 		int[] p = position(node);
 		int x = p[0] - HALF;
 		int y = p[1] - HALF;
 		int level = data.level(node);
 		int border;
-		if (data.isMaxed(node)) {
+		if (masterable) {
+			// Can take a mastery point right now: pulse between gold and white.
+			float pulse = 0.5f + 0.5f * Mth.sin(time * 0.25f);
+			border = mix(COLOR_MASTERY, 0xFFFFFFFF, pulse * 0.6f);
+		} else if (data.isMaxed(node)) {
 			border = node.branch.color;
 		} else if (data.canUpgrade(node)) {
 			// Can take a point right now: pulse between the branch colour and white.
@@ -380,8 +425,11 @@ public class SkillTreeScreen extends Screen {
 		if (data.isMaxed(node)) g.outline(x + 1, y + 1, NODE - 2, NODE - 2, mix(border, 0xFF000000, 0.4f));
 	}
 
-	/** Dims nodes whose path isn't open yet, and draws one pip per level under each node. */
-	private static void drawNodeOverlay(GuiGraphicsExtractor g, SkillData data, SkillNode node) {
+	/**
+	 * Dims nodes whose path isn't open yet, draws one pip per level under each node and, with mastery
+	 * open (or some put in), a gold bar under the pips filled by the node's share of its mastery cap.
+	 */
+	private static void drawNodeOverlay(GuiGraphicsExtractor g, SkillData data, SkillNode node, boolean masteryOpen) {
 		int[] p = position(node);
 		if (!data.prerequisitesMet(node)) {
 			g.fill(p[0] - 8, p[1] - 8, p[0] + 8, p[1] + 8, COLOR_DIM_ICON);
@@ -396,6 +444,16 @@ public class SkillTreeScreen extends Screen {
 			g.fill(x - 1, y - 1, x + pipWidth + 1, y + 3, 0xFF000000);
 			g.fill(x, y, x + pipWidth, y + 2, color);
 			x += pipWidth + gap;
+		}
+		int cap = SkillTree.masteryCap(node);
+		if (cap > 0 && (masteryOpen || data.mastery(node) > 0)) {
+			int barX = p[0] - HALF + 2;
+			int barW = NODE - 4;
+			int barY = y + 4;
+			int filled = Math.round(barW * (float) data.mastery(node) / cap);
+			g.fill(barX - 1, barY - 1, barX + barW + 1, barY + 3, 0xFF000000);
+			g.fill(barX, barY, barX + barW, barY + 2, COLOR_PIP_EMPTY);
+			if (filled > 0) g.fill(barX, barY, barX + filled, barY + 2, COLOR_MASTERY);
 		}
 	}
 
@@ -447,10 +505,82 @@ public class SkillTreeScreen extends Screen {
 		} else {
 			lines.add(Component.translatable("screen.jessemod.skill_tree.click").withStyle(ChatFormatting.GREEN));
 		}
+		addMastery(lines, player, data, node);
 		if (player.isCreative()) {
 			lines.add(Component.translatable("screen.jessemod.skill_tree.creative").withStyle(ChatFormatting.GOLD));
 		}
 		return lines;
+	}
+
+	/** The mastery part of a tooltip: level, what it gives now, and what a click would do. */
+	private static void addMastery(List<Component> lines, LocalPlayer player, SkillData data, SkillNode node) {
+		int cap = SkillTree.masteryCap(node);
+		if (cap <= 0) return;
+		int mastery = data.mastery(node);
+		boolean open = SkillTree.masteryOpen(player);
+		lines.add(Component.empty());
+		lines.add(Component.translatable("screen.jessemod.skill_tree.mastery", mastery, cap).withColor(COLOR_MASTERY & 0xFFFFFF));
+		if (!open && mastery == 0) {
+			lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_locked").withStyle(ChatFormatting.DARK_GRAY));
+			return;
+		}
+		ChatFormatting now = open ? ChatFormatting.WHITE : ChatFormatting.DARK_GRAY;
+		for (Component line : describeMastery(node, mastery)) {
+			lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_now").append(line).withStyle(now));
+		}
+		if (mastery < cap) {
+			for (Component line : describeMastery(node, cap)) {
+				lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_max").append(line).withStyle(ChatFormatting.DARK_GRAY));
+			}
+		}
+		if (!open) {
+			lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_locked").withStyle(ChatFormatting.RED));
+		} else if (mastery >= cap) {
+			lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_maxed").withColor(COLOR_MASTERY & 0xFFFFFF));
+		} else if (data.masteryPoints() <= 0) {
+			lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_no_points").withStyle(ChatFormatting.RED));
+		} else if (!data.canUpgrade(node)) {
+			lines.add(Component.translatable(node == SkillNode.CORE_HEALTH ? "screen.jessemod.skill_tree.mastery_click_heart"
+					: node == SkillNode.SHIELD ? "screen.jessemod.skill_tree.mastery_click_durability"
+					: node == SkillNode.EVADE ? "screen.jessemod.skill_tree.mastery_click_block"
+					: "screen.jessemod.skill_tree.mastery_click").withColor(COLOR_MASTERY & 0xFFFFFF));
+		}
+	}
+
+	/** A level 3 bonus raised by {@code mastery} points, capped at twice its level 3 value. */
+	private static float mastered(float[] table, int mastery) {
+		float top = table[table.length - 1];
+		return Math.min(top + mastery * SkillTree.MASTERY_STEP, 2f * top);
+	}
+
+	/** What a mastered skill gives with {@code mastery} points in it (its level 3 line with the raised numbers). */
+	private static List<Component> describeMastery(SkillNode node, int mastery) {
+		return switch (node) {
+			case CORE_SPEED -> desc(node, pct(mastered(SkillTree.SPEED_BONUS, mastery)));
+			case CORE_ENERGY -> desc(node, pct(mastered(SkillTree.MAX_ENERGY_BONUS, mastery)));
+			case CORE_ENERGY_REGEN -> desc(node, pct(mastered(SkillTree.ENERGY_REGEN_BONUS, mastery)));
+			case CORE_HEALTH -> desc(node, SkillTree.HEALTH_BONUS_HEARTS[SkillTree.HEALTH_BONUS_HEARTS.length - 1] + mastery);
+			case CORE_MASTERY -> List.of(line(node, 2,
+					pct(mastered(new float[] {SkillTree.MASTERY_MAX_ENERGY_BONUS}, mastery)),
+					pct(mastered(new float[] {SkillTree.MASTERY_SPEED_BONUS}, mastery)),
+					pct(mastered(new float[] {SkillTree.MASTERY_ENERGY_REGEN_BONUS}, mastery))));
+			case EVADE -> desc(node, number(SkillTree.EVADE_DISTANCE[SkillTree.EVADE_DISTANCE.length - 1] + mastery),
+					number(PowerConfig.EVADE_TAP_DISTANCE));
+			case EVADE_MASTERY -> desc(node, pct(mastered(SkillTree.EVADE_COST_DISCOUNT, mastery)),
+					pct(mastered(SkillTree.EVADE_AMMO_BACK, mastery)));
+			case PROJECTILE_SLOW -> desc(node, pct(Math.min(
+					SkillTree.PROJECTILE_SLOW[SkillTree.PROJECTILE_SLOW.length - 1] + mastery * SkillTree.MASTERY_STEP,
+					SkillTree.PROJECTILE_SLOW_MAX)));
+			case SHIELD -> desc(node, number(SkillTree.SHIELD_DURABILITY[SkillTree.SHIELD_DURABILITY.length - 1] + mastery));
+			case WEAPON_AMMO -> desc(node, pct(mastered(SkillTree.MAX_AMMO_BONUS, mastery)));
+			case WEAPON_DAMAGE -> desc(node, pct(mastered(SkillTree.WEAPON_DAMAGE_BONUS, mastery)));
+			case WEAPON_COOLING -> desc(node, pct(mastered(SkillTree.AMMO_REGEN_BONUS, mastery)));
+			case SEIZE -> desc(node, pct(mastered(SkillTree.SEIZE_HEALTH_FRACTION, mastery)));
+			case LAUNCH_EFFICIENCY -> desc(node, pct(mastered(SkillTree.LAUNCH_COST_DISCOUNT, mastery)));
+			case LAUNCH_PROJECTILES -> desc(node, pct(mastered(SkillTree.PROJECTILE_DAMAGE_BONUS, mastery)));
+			case LAUNCH_POWER -> desc(node, pct(mastered(SkillTree.LAUNCH_DAMAGE_BONUS, mastery)));
+			default -> List.of();
+		};
 	}
 
 	/** What level {@code level} (1-based) of a node gives, one or more lines. */
@@ -465,7 +595,8 @@ public class SkillTreeScreen extends Screen {
 					line(node, 1),
 					line(node, 2, pct(SkillTree.MASTERY_MAX_ENERGY_BONUS), pct(SkillTree.MASTERY_SPEED_BONUS),
 							pct(SkillTree.MASTERY_ENERGY_REGEN_BONUS)));
-			case EVADE -> desc(node, number(SkillTree.EVADE_DISTANCE[i]));
+			case EVADE -> desc(node, number(SkillTree.EVADE_DISTANCE[i]),
+					number(Math.min(PowerConfig.EVADE_TAP_DISTANCE, SkillTree.EVADE_DISTANCE[i])));
 			case EVADE_MASTERY -> desc(node, pct(SkillTree.EVADE_COST_DISCOUNT[i]), pct(SkillTree.EVADE_AMMO_BACK[i]));
 			case PROJECTILE_SLOW -> desc(node, pct(SkillTree.PROJECTILE_SLOW[i]));
 			case SHIELD -> desc(node, number(SkillTree.SHIELD_DURABILITY[i]));

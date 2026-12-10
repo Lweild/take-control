@@ -32,10 +32,13 @@ import java.util.function.UnaryOperator;
  * /jessemod skills list &lt;player&gt;
  * /jessemod skills points &lt;players&gt; add|set &lt;amount&gt;
  * /jessemod skills set &lt;players&gt; &lt;skill&gt; &lt;level&gt;   (no prerequisites, no points spent)
- * /jessemod skills max &lt;players&gt;                      (every skill at max level)
- * /jessemod skills reset &lt;players&gt;                    (every spent point back)
+ * /jessemod skills max &lt;players&gt;                      (every skill at max level, mastery kept)
+ * /jessemod skills reset &lt;players&gt;                    (every spent point back, mastery points too)
+ * /jessemod skills mastery points &lt;players&gt; add|set &lt;amount&gt;
+ * /jessemod skills mastery set &lt;players&gt; &lt;skill&gt; &lt;level&gt;
  * </pre>
- * Points are capped so spent + unspent never goes over the tree's {@link SkillNode#TOTAL_LEVELS}.
+ * Points are capped so spent + unspent never goes over the tree's {@link SkillNode#TOTAL_LEVELS}
+ * (mastery: {@link SkillTree#TOTAL_MASTERY}).
  */
 public final class SkillsCommand {
 	private SkillsCommand() {}
@@ -65,8 +68,25 @@ public final class SkillsCommand {
 														Arrays.stream(SkillNode.values()).map(SkillNode::getSerializedName), builder))
 												.then(Commands.argument("level", IntegerArgumentType.integer(0, 3))
 														.executes(SkillsCommand::setLevel)))))
-						.then(whole("max", "commands.jessemod.skills.max", data -> SkillData.maxed()))
-						.then(whole("reset", "commands.jessemod.skills.reset", SkillData::reset))));
+						.then(whole("max", "commands.jessemod.skills.max", SkillData::withTreeMaxed))
+						.then(whole("reset", "commands.jessemod.skills.reset", SkillData::reset))
+						.then(Commands.literal("mastery")
+								.then(Commands.literal("points")
+										.then(Commands.argument("targets", EntityArgument.players())
+												.then(Commands.literal("add")
+														.then(Commands.argument("amount", IntegerArgumentType.integer())
+																.executes(ctx -> masteryPoints(ctx, true))))
+												.then(Commands.literal("set")
+														.then(Commands.argument("amount", IntegerArgumentType.integer(0, SkillTree.TOTAL_MASTERY))
+																.executes(ctx -> masteryPoints(ctx, false))))))
+								.then(Commands.literal("set")
+										.then(Commands.argument("targets", EntityArgument.players())
+												.then(Commands.argument("skill", StringArgumentType.word())
+														.suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+																Arrays.stream(SkillNode.values()).filter(n -> SkillTree.masteryCap(n) > 0)
+																		.map(SkillNode::getSerializedName), builder))
+														.then(Commands.argument("level", IntegerArgumentType.integer(0, 127))
+																.executes(SkillsCommand::setMastery))))))));
 	}
 
 	/** A subcommand that changes each target's whole tree the same way. */
@@ -93,6 +113,30 @@ public final class SkillsCommand {
 		return targets.size();
 	}
 
+	private static int masteryPoints(CommandContext<CommandSourceStack> ctx, boolean add) throws CommandSyntaxException {
+		Collection<ServerPlayer> targets = EntityArgument.getPlayers(ctx, "targets");
+		int amount = IntegerArgumentType.getInteger(ctx, "amount");
+		for (ServerPlayer player : targets) {
+			SkillData data = SkillTree.data(player);
+			SkillManager.set(player, data.withMasteryPoints(add ? data.masteryPoints() + amount : amount));
+		}
+		String key = add ? "commands.jessemod.skills.mastery_points.add" : "commands.jessemod.skills.mastery_points.set";
+		ctx.getSource().sendSuccess(() -> Component.translatable(key, amount, targets.size()), true);
+		return targets.size();
+	}
+
+	private static int setMastery(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+		Collection<ServerPlayer> targets = EntityArgument.getPlayers(ctx, "targets");
+		String id = StringArgumentType.getString(ctx, "skill");
+		SkillNode node = SkillNode.byId(id);
+		if (node == null || SkillTree.masteryCap(node) <= 0) throw UNKNOWN.create(id);
+		int level = Math.min(IntegerArgumentType.getInteger(ctx, "level"), SkillTree.masteryCap(node));
+		for (ServerPlayer player : targets) SkillManager.set(player, SkillTree.data(player).withMastery(node, level));
+		ctx.getSource().sendSuccess(() -> Component.translatable("commands.jessemod.skills.mastery_set",
+				node.displayName(), level, targets.size()), true);
+		return targets.size();
+	}
+
 	private static int setLevel(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
 		Collection<ServerPlayer> targets = EntityArgument.getPlayers(ctx, "targets");
 		String id = StringArgumentType.getString(ctx, "skill");
@@ -114,14 +158,22 @@ public final class SkillsCommand {
 			List<Component> levels = new ArrayList<>();
 			for (SkillNode node : SkillNode.values()) {
 				if (node.branch == branch && data.level(node) > 0) {
-					levels.add(Component.translatable("commands.jessemod.skills.list.level", node.displayName(),
-							data.level(node), node.maxLevel));
+					levels.add(data.mastery(node) > 0
+							? Component.translatable("commands.jessemod.skills.list.level_mastery", node.displayName(),
+									data.level(node), node.maxLevel, data.mastery(node), SkillTree.masteryCap(node))
+							: Component.translatable("commands.jessemod.skills.list.level", node.displayName(),
+									data.level(node), node.maxLevel));
 				}
 			}
 			Component line = levels.isEmpty() ? Component.translatable("commands.jessemod.skills.list.empty")
 					: ComponentUtils.formatList(levels, Component.literal(", "));
 			ctx.getSource().sendSuccess(() -> Component.translatable("commands.jessemod.skills.list.branch",
 					branch.displayName(), line), false);
+		}
+		if (data.isTreeMaxed() || data.masteryPoints() > 0 || data.masterySpent() > 0) {
+			ctx.getSource().sendSuccess(() -> Component.translatable("commands.jessemod.skills.list.mastery",
+					data.masteryPoints(), data.masterySpent(), SkillTree.TOTAL_MASTERY,
+					data.masteryKills(), SkillTree.MASTERY_KILLS_PER_POINT), false);
 		}
 		return data.spent();
 	}
