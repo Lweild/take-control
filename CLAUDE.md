@@ -174,8 +174,10 @@ matching the old defaults (no stat skills), so the later tests keep base numbers
 also holds per-node mastery levels, unspent mastery points and kill progress; `SkillTree.masteryCap(node)` (points =
 percent of the level 3 bonus, so 2x it; +1 heart / +1 durability for Vitality / Shield; Stasis Field stops at 95%;
 Evade: +1 block a point) and the private `mastered(...)` add it into every query, and only while that node is maxed (creative
-uses its real mastery, not a maxed one). Points: `SkillManager.buyMasteryPoint` (300 XP) and `onDeath` (50 hostile
-kills). The `SpendSkillPoint` / `BuySkillPoint` payloads carry a `mastery` flag; reset refunds mastery into points.
+uses its real mastery, not a maxed one). Points: `SkillManager.buyMasteryPoint` (200 XP) and `onDeath` (30 hostile
+kills). The `SpendSkillPoint` / `BuySkillPoint` payloads carry a `mastery` flag; reset refunds mastery into points,
+but on a maxed tree the screen's reset (`SkillManager.reset`) refunds only mastery (`SkillData.resetMastery`; the
+command still resets everything). Right-click on a node sends `RefundMasteryPoint` (`SkillManager.refundMastery`).
 Points can be bought with XP: `SkillManager.buyPoint` (`BuySkillPoint` payload, the screen's Buy button)
 takes `SkillTree.XP_PER_POINT` (160, the XP of levels 0-10) off with `giveExperiencePoints(-n)`, so it costs
 points, not levels. `SkillTree.totalXp` derives the player's XP from level + bar (vanilla's `totalExperience`

@@ -77,9 +77,9 @@ public final class SkillTree {
 	 * Vitality and Shield, up to twice the level 3 value. A bonus only counts while its skill is maxed.
 	 */
 	/** One mastery point costs this many XP points (not levels). */
-	public static final int MASTERY_XP_PER_POINT = 300;
+	public static final int MASTERY_XP_PER_POINT = 200;
 	/** ...or this many hostile mobs killed while mastery is open. */
-	public static final int MASTERY_KILLS_PER_POINT = 50;
+	public static final int MASTERY_KILLS_PER_POINT = 30;
 	/** What one mastery point adds to a percentage bonus. */
 	public static final float MASTERY_STEP = 0.01f;
 	/** Stasis Field stops here instead of at twice its level 3 value: 100% would freeze projectiles in the air. */

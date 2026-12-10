@@ -524,17 +524,17 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		check(near(server.computeOnServer(s -> SkillTree.maxEnergy(player(s))), 100f * (1f + 0.5f + 0.25f)), "mastery should only count on a maxed skill");
 		server.runCommand("jessemod skills set @a core_energy 3");
 
-		// Buying with XP: 300 XP a point.
+		// Buying with XP: 200 XP a point.
 		setXpLevel(30);
 		int before = skills().masteryPoints();
 		int xpBefore = server.computeOnServer(s -> SkillTree.totalXp(player(s)));
 		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.BuySkillPoint(true)));
 		ctx.waitTicks(3);
-		check(skills().masteryPoints() == before + 1, "300 XP should buy a mastery point, " + skills());
+		check(skills().masteryPoints() == before + 1, "200 XP should buy a mastery point, " + skills());
 		int xpAfter = server.computeOnServer(s -> SkillTree.totalXp(player(s)));
-		check(xpBefore - xpAfter == SkillTree.MASTERY_XP_PER_POINT, "a mastery point should cost 300 XP, cost " + (xpBefore - xpAfter));
+		check(xpBefore - xpAfter == SkillTree.MASTERY_XP_PER_POINT, "a mastery point should cost 200 XP, cost " + (xpBefore - xpAfter));
 
-		// 50 hostile kills: one more point.
+		// 30 hostile kills: one more point.
 		int beforeKills = skills().masteryPoints();
 		server.runOnServer(s -> {
 			ServerPlayer p = player(s);
@@ -548,13 +548,31 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		});
 		ctx.waitTicks(3);
 		check(skills().masteryPoints() == beforeKills + 1 && skills().masteryKills() == 0,
-				"50 hostile kills should earn a mastery point, " + skills());
+				"30 hostile kills should earn a mastery point, " + skills());
 
-		// Reset gives mastery points back too.
+		// Right-click takes one mastery point back out of a skill.
 		int total = skills().masteryPoints() + skills().masterySpent();
+		int reservoir = skills().mastery(SkillNode.CORE_ENERGY);
+		int unspent = skills().masteryPoints();
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.RefundMasteryPoint(SkillNode.CORE_ENERGY.ordinal())));
+		ctx.waitTicks(3);
+		check(skills().mastery(SkillNode.CORE_ENERGY) == reservoir - 1 && skills().masteryPoints() == unspent + 1,
+				"a refund should take one Reservoir mastery point back, " + skills());
+
+		// On a maxed tree, Reset only gives mastery back; the levels stay.
 		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.ResetSkills()));
 		ctx.waitTicks(3);
 		check(skills().masterySpent() == 0 && skills().masteryPoints() == total, "reset should give mastery points back, " + skills());
+		check(skills().isTreeMaxed() && skills().points() == 0, "reset on a maxed tree should keep every level, " + skills());
+		// On a tree that isn't maxed, it resets everything.
+		server.runCommand("jessemod skills mastery set @a core_energy 2");
+		server.runCommand("jessemod skills set @a core_energy 2");
+		ctx.waitTicks(3);
+		int totalAfter = skills().masteryPoints() + skills().masterySpent();
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.ResetSkills()));
+		ctx.waitTicks(3);
+		check(skills().spent() == 0 && skills().masterySpent() == 0 && skills().masteryPoints() == totalAfter,
+				"reset on an unfinished tree should give back every point and mastery point, " + skills());
 
 		server.runOnServer(s -> SkillManager.set(player(s), saved));
 		setXpLevel(0);

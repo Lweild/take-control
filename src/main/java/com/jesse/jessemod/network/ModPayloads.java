@@ -202,6 +202,18 @@ public final class ModPayloads {
 		}
 	}
 
+	/** Skill tree screen, right-click: take one mastery point back out of this node (SkillNode ordinal). */
+	public record RefundMasteryPoint(int node) implements CustomPacketPayload {
+		public static final Type<RefundMasteryPoint> TYPE = payloadType("refund_mastery_point");
+		public static final StreamCodec<RegistryFriendlyByteBuf, RefundMasteryPoint> CODEC =
+				StreamCodec.composite(ByteBufCodecs.VAR_INT, RefundMasteryPoint::node, RefundMasteryPoint::new);
+
+		@Override
+		public Type<RefundMasteryPoint> type() {
+			return TYPE;
+		}
+	}
+
 	/** Skill tree screen's Buy button: trade XP for one ability point (or, with {@code mastery}, one mastery point). */
 	public record BuySkillPoint(boolean mastery) implements CustomPacketPayload {
 		public static final Type<BuySkillPoint> TYPE = payloadType("buy_skill_point");

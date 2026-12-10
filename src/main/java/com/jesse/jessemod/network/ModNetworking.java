@@ -34,6 +34,7 @@ public final class ModNetworking {
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.EvadeRelease.TYPE, ModPayloads.EvadeRelease.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.SpendSkillPoint.TYPE, ModPayloads.SpendSkillPoint.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.ResetSkills.TYPE, ModPayloads.ResetSkills.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.RefundMasteryPoint.TYPE, ModPayloads.RefundMasteryPoint.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.BuySkillPoint.TYPE, ModPayloads.BuySkillPoint.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.PowerSync.TYPE, ModPayloads.PowerSync.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.ConfigSync.TYPE, ModPayloads.ConfigSync.CODEC);
@@ -75,6 +76,10 @@ public final class ModNetworking {
 			if (payload.node() < 0 || payload.node() >= nodes.length) return;
 			if (payload.mastery()) SkillManager.tryUpgradeMastery(ctx.player(), nodes[payload.node()]);
 			else SkillManager.tryUpgrade(ctx.player(), nodes[payload.node()]);
+		});
+		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.RefundMasteryPoint.TYPE, (payload, ctx) -> {
+			SkillNode[] nodes = SkillNode.values();
+			if (payload.node() >= 0 && payload.node() < nodes.length) SkillManager.refundMastery(ctx.player(), nodes[payload.node()]);
 		});
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.BuySkillPoint.TYPE,
 				(payload, ctx) -> {

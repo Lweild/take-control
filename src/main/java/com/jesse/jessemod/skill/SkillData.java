@@ -186,6 +186,11 @@ public final class SkillData {
 				masteryPoints + masterySpent(), masteryKills);
 	}
 
+	/** Every mastery level back as mastery points; the tree's levels stay. */
+	public SkillData resetMastery() {
+		return new SkillData(levels, points, new byte[mastery.length], masteryPoints + masterySpent(), masteryKills);
+	}
+
 	/** Unspent points, clamped so spent + unspent stays within the tree's total. */
 	public SkillData withPoints(int newPoints) {
 		return new SkillData(levels, newPoints, mastery, masteryPoints, masteryKills);
@@ -203,6 +208,13 @@ public final class SkillData {
 		byte[] next = mastery.clone();
 		next[node.ordinal()]++;
 		return new SkillData(levels, points, next, masteryPoints - 1, masteryKills);
+	}
+
+	/** One mastery level of {@code node} back as a mastery point. Call only when {@code mastery(node) > 0}. */
+	public SkillData refundMastery(SkillNode node) {
+		byte[] next = mastery.clone();
+		next[node.ordinal()]--;
+		return new SkillData(levels, points, next, masteryPoints + 1, masteryKills);
 	}
 
 	/** Unspent mastery points, clamped so spent + unspent stays within {@link SkillTree#TOTAL_MASTERY}. */

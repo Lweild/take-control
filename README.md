@@ -113,7 +113,7 @@ the base values from the settings. Which projectiles Catch can grab is the
 ### Mastery
 
 Once **every skill is maxed** (all 52 points spent; creative counts), mastery opens. **Mastery points**
-come from the Buy button, which now trades **300 XP** for one, or from **killing 50 hostile mobs**
+come from the Buy button, which now trades **200 XP** for one, or from **killing 30 hostile mobs**
 (your own seized mobs don't count; the header shows how many kills are left). Click a skill with a
 mastery point to raise its level 3 bonus by **1%** (Vitality: +1 heart, Shield: +1 durability), up to
 **twice the level 3 value**. A gold bar under each skill shows how far its mastery has gone.
@@ -137,8 +137,11 @@ mastery point to raise its level 3 bonus by **1%** (Vitality: +1 heart, Shield: 
 | Catch | +45% projectile damage | +90% (45) |
 | Heavy Launch | +80% Launch damage | +160% (80) |
 
-A mastery bonus only counts while its skill is maxed.
-**Reset tree** also gives every spent mastery point back (kept for when the tree is maxed again).
+A mastery bonus only counts while its skill is maxed. **Right-click** a skill to take one mastery
+point back out of it. Once the tree is maxed the Reset button becomes **Reset mastery**: it gives
+every spent mastery point back and leaves the tree's levels alone. (On a tree that isn't maxed,
+**Reset tree** gives back every spent point and every spent mastery point, kept for when the tree is
+maxed again.)
 
 ### Commands
 

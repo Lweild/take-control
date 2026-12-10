@@ -109,6 +109,15 @@ public final class SkillManager {
 				SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.6f, 1.8f);
 	}
 
+	/** The player takes one mastery point back out of {@code node} (skill tree screen, right-click). */
+	public static void refundMastery(ServerPlayer player, SkillNode node) {
+		SkillData data = SkillTree.data(player);
+		if (data.mastery(node) <= 0) return;
+		set(player, data.refundMastery(node));
+		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.6f, 0.5f);
+	}
+
 	/** Trade {@link SkillTree#MASTERY_XP_PER_POINT} XP points for one mastery point (skill tree screen). */
 	public static void buyMasteryPoint(ServerPlayer player) {
 		SkillData data = SkillTree.data(player);
@@ -132,9 +141,13 @@ public final class SkillManager {
 				SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.8f, 0.9f);
 	}
 
-	/** Every level back as points (from the screen's Reset button or the command). */
+	/**
+	 * The screen's Reset button. With the whole tree maxed it resets only mastery (every mastery level
+	 * back as mastery points, the tree stays); otherwise every level back as points, mastery included.
+	 */
 	public static void reset(ServerPlayer player) {
-		set(player, SkillTree.data(player).reset());
+		SkillData data = SkillTree.data(player);
+		set(player, data.isTreeMaxed() ? data.resetMastery() : data.reset());
 	}
 
 	// ---- Effects ------------------------------------------------------------------

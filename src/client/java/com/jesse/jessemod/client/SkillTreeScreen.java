@@ -197,12 +197,15 @@ public class SkillTreeScreen extends Screen {
 		updateResetButton();
 	}
 
+	/** With the whole tree maxed, Reset only takes back mastery (same rule as {@link com.jesse.jessemod.skill.SkillManager#reset}). */
 	private void updateResetButton() {
 		LocalPlayer player = minecraft.player;
-		resetButton.active = player != null && (SkillTree.data(player).spent() > 0 || SkillTree.data(player).masterySpent() > 0);
+		SkillData data = player == null ? SkillData.EMPTY : SkillTree.data(player);
+		boolean masteryOnly = data.isTreeMaxed();
+		resetButton.active = masteryOnly ? data.masterySpent() > 0 : data.spent() > 0 || data.masterySpent() > 0;
 		resetButton.setMessage(resetConfirm > 0
 				? Component.translatable("screen.jessemod.skill_tree.reset_confirm").withStyle(ChatFormatting.RED)
-				: Component.translatable("screen.jessemod.skill_tree.reset"));
+				: Component.translatable(masteryOnly ? "screen.jessemod.skill_tree.reset_mastery" : "screen.jessemod.skill_tree.reset"));
 	}
 
 	/**
@@ -283,6 +286,17 @@ public class SkillTreeScreen extends Screen {
 				if (level || canMaster(minecraft.player, data, node)) {
 					ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(node.ordinal(), !level));
 					minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1f));
+				}
+				return true;
+			}
+		}
+		if (event.button() == 1 && minecraft.player != null) {
+			SkillNode node = nodeAt(event.x(), event.y());
+			if (node != null) {
+				// Right-click: the inverse of spending a mastery point.
+				if (SkillTree.data(minecraft.player).mastery(node) > 0) {
+					ClientPlayNetworking.send(new ModPayloads.RefundMasteryPoint(node.ordinal()));
+					minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 0.8f));
 				}
 				return true;
 			}
@@ -544,6 +558,9 @@ public class SkillTreeScreen extends Screen {
 					: node == SkillNode.SHIELD ? "screen.jessemod.skill_tree.mastery_click_durability"
 					: node == SkillNode.EVADE ? "screen.jessemod.skill_tree.mastery_click_block"
 					: "screen.jessemod.skill_tree.mastery_click").withColor(COLOR_MASTERY & 0xFFFFFF));
+		}
+		if (mastery > 0) {
+			lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_refund").withStyle(ChatFormatting.GRAY));
 		}
 	}
 
