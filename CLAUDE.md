@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Control-inspired combat mod (Fabric, mod id `jessemod`) for **Minecraft 26.2**: a
+**Take Control**: a Control-inspired combat mod (Fabric; the mod id, packages and asset namespace stay `jessemod` so saves keep working) for **Minecraft 26.2**: a
 shape-shifting Service Weapon (Grip / Shatter / Spin / Pierce / Charge) on regenerating ammo,
 and Launch / Seize / Evade / Levitate / Shield on regenerating energy, unlocked and upgraded
 through a skill tree. Player-facing controls and numbers
@@ -14,14 +14,14 @@ Gradle needs **JDK 25** (the system `java` is 24). Prefix every Gradle call:
 
 ```bash
 export JAVA_HOME="$HOME/.jdks/temurin-25.0.5.1"
-./gradlew build               # jar -> build/libs/jessemod-1.0.0.jar, then auto-runs deployMod
+./gradlew build               # jar -> build/libs/take-control-1.0.0.jar, then auto-runs deployMod
 ./gradlew deployMod           # copy the jar into the Modrinth profile only
 ./gradlew runClient           # dev client
 ./gradlew runClientGameTest   # automated in-game test (opens a real game window, ~1-2 min)
 ./gradlew runClientGameTest -Ptests=launch,shield   # only those tests (see Tests below)
 ```
 
-- **Deploy:** `build` is finalized by `deployMod`, which copies the jar to `deploy_mods_dir` in
+- **Deploy:** `build` is finalized by `deployMod`, which copies the jar (`take-control-<version>.jar`, from `rootProject.name`) to `deploy_mods_dir` in
   `gradle.properties` (the user's Modrinth "Fabulously Optimized (1)" profile, also MC 26.2 /
   Fabric API 0.161). If Minecraft from that profile is running, the jar may be locked and the copy fails.
 - **Tests:** there are no unit tests. `src/gametest/java/.../JesseModClientGameTest.java` is a single

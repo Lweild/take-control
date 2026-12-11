@@ -2,7 +2,7 @@
 	"schemaVersion": 1,
 	"id": "jessemod",
 	"version": "${version}",
-	"name": "Jesse Mod",
+	"name": "Take Control",
 	"description": "A Control-inspired combat mod: a shape-shifting Service Weapon with regenerating ammo (Grip, Shatter, Spin, Pierce, Charge) plus Launch, Seize, Evade, Levitate and Shield powered by regenerating energy. Fan-made; not affiliated with Remedy Entertainment.",
 	"authors": [
 		"Me!"

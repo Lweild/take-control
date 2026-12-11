@@ -74,7 +74,7 @@ public class JesseMod implements ModInitializer {
 		ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) ->
 				LaunchAbility.settleAll(player, origin));
 
-		LOGGER.info("Jesse Mod loaded: weapon forms, Launch, Seize, Levitate, Evade, Shield");
+		LOGGER.info("Take Control loaded: weapon forms, Launch, Seize, Levitate, Evade, Shield");
 	}
 
 	public static Identifier id(String path) {

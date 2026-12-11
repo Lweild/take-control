@@ -1,4 +1,4 @@
-# Jesse Mod
+# Take Control
 
 A Control-inspired combat mod for Minecraft **26.2** (Fabric): a shape-shifting
 Service Weapon with regenerating ammo, plus five abilities that run on a
@@ -259,7 +259,7 @@ every tick). A parry blocks a hit first, so parrying under the shield costs it n
 
 ## Settings
 
-Most numbers can be changed in-game: **Mods → Jesse Mod → Config** (needs
+Most numbers can be changed in-game: **Mods → Take Control → Config** (needs
 [Mod Menu](https://github.com/TerraformersMC/ModMenu) and Cloth Config). This covers per-form
 ammo cost and damage, the headshot multiplier, Charge blast radius and damage, regen speeds, aiming, ability costs and damage,
 Launch / Seize limits, projectile and collateral damage, the seized-mob fade rate,
@@ -279,7 +279,7 @@ Code defaults live in `power/PowerConfig.java` and `power/WeaponForm.java`.
 Requires JDK 25 (`~/.jdks/temurin-25.0.5.1` works).
 
 ```
-./gradlew build               # mod jar -> build/libs/jessemod-1.0.0.jar
+./gradlew build               # mod jar -> build/libs/take-control-1.0.0.jar
 ./gradlew runClient           # play in a dev client
 ./gradlew runClientGameTest   # automated in-game test of every power (src/gametest)
 ```

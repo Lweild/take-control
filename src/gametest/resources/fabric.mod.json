@@ -2,7 +2,7 @@
 	"schemaVersion": 1,
 	"id": "jessemod-gametest",
 	"version": "1.0.0",
-	"name": "Jesse Mod Game Tests",
+	"name": "Take Control Game Tests",
 	"environment": "*",
 	"entrypoints": {
 		"fabric-client-gametest": [

@@ -49,7 +49,7 @@
 	"message.jessemod.seize_resists": "This creature resists your will",
 	"message.jessemod.seize_limit": "You can only control %s allies at once",
 
-	"config.jessemod.title": "Jesse Mod Settings",
+	"config.jessemod.title": "Take Control Settings",
 	"config.jessemod.server_note": "On a multiplayer server the server's settings apply while you're connected. Saved changes apply right away in singleplayer.",
 	"config.jessemod.category.weapon": "Service Weapon",
 	"config.jessemod.category.abilities": "Energy & Abilities",
