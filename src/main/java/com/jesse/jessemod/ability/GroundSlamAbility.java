@@ -17,7 +17,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -54,22 +56,38 @@ public final class GroundSlamAbility {
 	 * vine, died, a lost packet) just ends it, rather than going off in mid-air.
 	 */
 	public static void finish(ServerPlayer player, PowerState state) {
-		if (player.isAlive() && (player.onGround() || player.isInWater() || player.isInLava())) impact(player, state);
+		if (player.isAlive() && (isStandingOnSomething(player) || player.isInWater() || player.isInLava())) impact(player, state);
 		LevitateAbility.end(player, state);
+	}
+
+	/**
+	 * Something solid right under the feet, by the server's own collision check. Not
+	 * {@code onGround()}: mid-dive the server's flag can read true for a tick with nothing below
+	 * (the gametest caught a long dive going off 3 blocks up, short of its ring).
+	 */
+	public static boolean isStandingOnSomething(ServerPlayer player) {
+		return !player.level().noCollision(player, player.getBoundingBox().move(0, -0.05, 0));
 	}
 
 	/** The dive reached the ground: hit everything around the landing spot. */
 	private static void impact(ServerPlayer player, PowerState state) {
 		ServerLevel level = player.level();
 		Vec3 at = player.position();
+		state.lastSlamAt = at;
 		float damage = centerDamage(player);
 		double radius = PowerConfig.SLAM_RADIUS;
 
-		for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(radius, 2.0, radius),
+		Vec3 core = at.add(0, 0.5, 0);
+		for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(radius),
 				e -> Hitscan.canHit(player, e) && !SeizeAbility.isAllyOf(e, player))) { // area damage spares your seized mobs
+			// A sphere: sideways from the feet as before, up/down to the nearest part of its body.
 			Vec3 offset = target.position().subtract(at);
-			double dist = Math.sqrt(offset.x * offset.x + offset.z * offset.z);
+			AABB body = target.getBoundingBox();
+			double dy = Math.max(0.0, Math.max(body.minY - at.y, at.y - body.maxY));
+			double dist = Math.sqrt(offset.x * offset.x + offset.z * offset.z + dy * dy);
 			if (dist > radius) continue;
+			// Not through floors and walls: a mob in the room below isn't hit.
+			if (ServerExplosion.getSeenPercent(core, target) <= 0f) continue;
 			// Full damage at the centre, a quarter at the edge, like a Charge blast.
 			float amount = (float) (damage * (1.0 - 0.75 * dist / radius));
 			target.invulnerableTime = 0;

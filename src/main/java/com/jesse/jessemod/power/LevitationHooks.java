@@ -12,6 +12,8 @@ public final class LevitationHooks {
 	private LevitationHooks() {}
 
 	public static volatile boolean localPlayerLevitating;
+	/** The local player is in a Ground Slam dive: no air control (see {@code PlayerFlyingSpeedMixin}). */
+	public static volatile boolean localPlayerSlamming;
 
 	/** Is this entity the local, client-side player and currently levitating? */
 	public static boolean isLocalLevitating(Entity entity) {

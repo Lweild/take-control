@@ -1,7 +1,9 @@
 package com.jesse.jessemod.test;
 
+import com.jesse.jessemod.ability.EvadeAbility;
 import com.jesse.jessemod.ability.GroundSlamAbility;
 import com.jesse.jessemod.ability.LaunchAbility;
+import com.jesse.jessemod.ability.LevitateAbility;
 import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.client.ClientAbilityController;
 import com.jesse.jessemod.client.ClientFormWheel;
@@ -103,7 +105,10 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		tests.put("seize", this::testSeize);
 		tests.put("evade", this::testEvade);
 		tests.put("shield", this::testShield);
+		tests.put("evadestep", this::testEvadeStepUp);
 		tests.put("levitate", this::testLevitate);
+		tests.put("levitatewater", this::testLevitateFromWater);
+		tests.put("slam", this::testSlamAccuracy);
 		tests.put("soulbound", this::testSoulbound); // late: it dies and respawns
 		tests.put("hud", this::testHudScreens);
 		return tests;
@@ -113,7 +118,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 	private static final Map<String, List<String>> GROUPS = Map.of(
 			"skills", List.of("locks", "skilltree", "buypoints", "mastery"),
 			"weapon", List.of("firing", "formwheel", "formdamage", "headshots"),
-			"abilities", List.of("launch", "seize", "evade", "shield", "levitate"));
+			"abilities", List.of("launch", "seize", "evade", "evadestep", "shield", "levitate", "levitatewater", "slam"));
 
 	/** The tests named by {@code -Ptests=...}, or all of them; unknown names fail before the world loads. */
 	private Set<String> selectedTests(Set<String> known) {
@@ -1963,6 +1968,177 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.getInput().holdKeyFor(options -> options.keyJump, 2); // a real tap spans ticks
 		ctx.waitTicks(3);
 		ctx.getInput().holdKeyFor(options -> options.keyJump, holdTicks);
+	}
+
+	// ---- Evade step-up, Levitate from water, Ground Slam accuracy ----------------
+
+	private void fill(int x1, int y1, int z1, int x2, int y2, int z2, String block) {
+		server.runCommand(String.format("fill %d %d %d %d %d %d %s", base.getX() + x1, base.getY() + y1, base.getZ() + z1,
+				base.getX() + x2, base.getY() + y2, base.getZ() + z2, block));
+	}
+
+	/** A dash steps onto anything less than a block above the feet, mid-air too; a full block from the ground still stops it. */
+	private void testEvadeStepUp(ClientGameTestContext ctx) {
+		ctx.getInput().lookAt(180f, 0f); // north: -Z
+		// Soul sand is 14/16 tall: above vanilla's 0.6 step, below a block.
+		fill(-1, 0, -10, 1, 0, -2, "minecraft:soul_sand");
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(15);
+		Vec3 onSand = server.computeOnServer(s -> player(s).position());
+		check(onSand.z < base.getZ() - 2.5 && Math.abs(onSand.y - (base.getY() + 0.875)) < 0.05,
+				"a dash into a 7/8-block ledge should step onto it, ended at " + onSand);
+
+		// A full block from the ground: it's a wall, the dash stops at it.
+		clearArena();
+		refill();
+		fill(-1, 0, -10, 1, 0, -2, "minecraft:stone");
+		ctx.waitTicks(20); // evade cooldown
+		ctx.getInput().pressKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(15);
+		Vec3 atWall = server.computeOnServer(s -> player(s).position());
+		check(atWall.z > base.getZ() - 2.0 && Math.abs(atWall.y - base.getY()) < 0.05,
+				"a dash from the ground into a full block should stop at it, ended at " + atWall);
+
+		// The same block hit in mid-air just under its top (feet ~0.9 above the floor): onto it, not down the edge.
+		refill();
+		ctx.waitTicks(20);
+		server.runOnServer(s -> {
+			player(s).teleportTo(base.getX() + 0.5, base.getY() + 0.9, base.getZ() + 0.5);
+			player(s).setDeltaMovement(Vec3.ZERO);
+		});
+		ctx.getInput().pressKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(15);
+		Vec3 onLedge = server.computeOnServer(s -> player(s).position());
+		check(onLedge.z < base.getZ() - 2.5 && Math.abs(onLedge.y - (base.getY() + 1)) < 0.05,
+				"a mid-air dash into a ledge just under its top should step onto it, ended at " + onLedge);
+		check(server.computeOnServer(s -> EvadeAbility.stepUp(player(s), new Vec3(0, 0, -2.5))) == 0.0,
+				"nothing in the way: no step");
+
+		// A one-block-thick wall hit the same way: over it, not stopped (the rise is its top, not the floor behind it).
+		clearArena();
+		refill();
+		fill(-1, 0, -2, 1, 0, -2, "minecraft:stone");
+		ctx.waitTicks(20);
+		server.runOnServer(s -> {
+			player(s).teleportTo(base.getX() + 0.5, base.getY() + 0.9, base.getZ() + 0.5);
+			player(s).setDeltaMovement(Vec3.ZERO);
+		});
+		ctx.getInput().pressKey(ModKeyMappings.EVADE);
+		ctx.waitTicks(15);
+		Vec3 overWall = server.computeOnServer(s -> player(s).position());
+		check(overWall.z < base.getZ() - 2.5, "a mid-air dash into a thin wall just under its top should go over it, ended at " + overWall);
+	}
+
+	/** At a water surface (head out), Levitate starts and rises out of it; deep under, it doesn't. */
+	private void testLevitateFromWater(ClientGameTestContext ctx) {
+		fill(-2, -3, 3, 2, -1, 9, "minecraft:water");
+		ctx.waitTicks(3);
+		server.runOnServer(s -> player(s).teleportTo(base.getX() + 0.5, base.getY() - 1.5, base.getZ() + 6.5));
+		// Swim up to the surface and stay there.
+		ctx.waitTicks(30); // sink to the bottom first
+		ctx.getInput().holdKeyFor(options -> options.keyJump, 30);
+		ctx.waitTicks(3); // let go of jump for a moment, or the double press below has no first press
+		ctx.waitFor(mc -> mc.player.isInWater(), 20); // holding jump bobs us just out of it now and then
+		check(ctx.computeOnClient(mc -> mc.player.isInWater() && !LevitateAbility.isSubmerged(mc.player)),
+				"the player should be floating at the surface, head out");
+		doublePressAndHoldJump(ctx, 25);
+		LevitationPhase phase = clientPhase(ctx);
+		check(phase == LevitationPhase.RISING || phase == LevitationPhase.HOVER, "Levitate should start from the water surface, phase " + phase);
+		check(heightAboveFloor() > 3.0, "Levitate should rise out of the water, height " + heightAboveFloor());
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).levitation).active(), "the server should accept a levitation from the surface");
+		// Coming back down into the water ends it, like landing.
+		ctx.waitTicks(3);
+		ctx.getInput().holdKeyFor(options -> options.keyJump, 2);
+		ctx.waitFor(mc -> mc.player.isInWater(), 200);
+		ctx.waitTicks(3);
+		check(clientPhase(ctx) == LevitationPhase.NONE, "touching water should end the levitation, phase " + clientPhase(ctx));
+
+		// Deep under water: no levitating.
+		server.runOnServer(s -> player(s).teleportTo(base.getX() + 0.5, base.getY() - 3.0, base.getZ() + 6.5));
+		ctx.waitTicks(5);
+		check(ctx.computeOnClient(mc -> LevitateAbility.isSubmerged(mc.player)), "the player should be under water");
+		doublePressAndHoldJump(ctx, 6);
+		check(clientPhase(ctx) == LevitationPhase.NONE, "Levitate must not start deep under water, phase " + clientPhase(ctx));
+		fill(-2, -3, 3, 2, -1, 9, "minecraft:stone");
+	}
+
+	/** Server-side: where the last slam went off. */
+	private Vec3 lastSlamAt() {
+		return server.computeOnServer(s -> PowerManager.get(player(s)).lastSlamAt);
+	}
+
+	/**
+	 * Aimed past reach: one straight line down to the ground under the aim, not level flight and a
+	 * drop; the blast goes off on the ring even with a movement key held. Then the blast's sphere:
+	 * a mob on a ledge above is hit, one under the floor isn't.
+	 */
+	private void testSlamAccuracy(ClientGameTestContext ctx) {
+		// A long runway south (+Z): out past the 48-block aim reach.
+		fill(-3, -1, 15, 3, -1, 62, "minecraft:stone");
+		fill(-3, 0, 15, 3, 15, 62, "minecraft:air");
+		server.runCommand("effect clear @a minecraft:resistance");
+		ctx.getInput().lookAt(0f, 0f);
+		ctx.waitTicks(5);
+		doublePressAndHoldJump(ctx, 80);
+		ctx.getInput().lookAt(0f, 9f); // shallow: the aim line misses within 48 blocks
+		ctx.waitTicks(3);
+		double[] plan = ctx.computeOnClient(mc -> {
+			ClientLevitation.SlamPlan p = ClientLevitation.planSlam(mc.player);
+			Vec3 start = mc.player.position();
+			Vec3 last = p.path().isEmpty() ? start : p.path().getLast();
+			Vec3 line = last.subtract(start);
+			double worst = 0;
+			for (Vec3 q : p.path()) {
+				double t = Math.max(0, Math.min(1, q.subtract(start).dot(line) / line.lengthSqr()));
+				worst = Math.max(worst, q.distanceTo(start.add(line.scale(t))));
+			}
+			Vec3 landing = p.landing();
+			return new double[] {worst, landing == null ? Double.NaN : last.y - landing.y,
+					landing == null ? Double.NaN : landing.x, landing == null ? Double.NaN : landing.y, landing == null ? Double.NaN : landing.z};
+		});
+		check(!Double.isNaN(plan[1]), "a far slam should find the ground under the aim");
+		check(plan[0] < 0.05, "a far slam's dive should be one straight line, strays " + plan[0]);
+		check(plan[1] < 1.1, "a far slam should dive all the way down, not fly level and drop " + plan[1] + " blocks");
+		check(plan[4] > base.getZ() + 35, "a far slam should land far down the aim, at z " + plan[4]);
+		Vec3 ring = new Vec3(plan[2], plan[3], plan[4]);
+		ctx.getInput().pressKey(ModKeyMappings.GROUND_SLAM);
+		// Hold a movement key the whole dive: it must not push the slam off its line.
+		ctx.getInput().holdKey(options -> options.keyLeft);
+		ctx.waitFor(mc -> mc.player.onGround(), 80);
+		ctx.getInput().releaseKey(options -> options.keyLeft);
+		ctx.waitTicks(5);
+		Vec3 blast = lastSlamAt();
+		check(blast != null && blast.distanceTo(ring) < 0.3, "the slam should go off on its ring " + ring + ", went off at " + blast);
+		float health = server.computeOnServer(s -> player(s).getHealth());
+		check(health >= 20f, "a far slam must not cause fall damage, health " + health);
+
+		// The sphere: straight down onto a roof (top at +4); a zombie on a 2-high pillar on the roof
+		// 2.5 blocks off is hit, one under the roof isn't (it's in reach, but not through the roof).
+		clearArena();
+		refill();
+		server.runOnServer(s -> PowerManager.get(player(s)).lastSlamAt = null);
+		ctx.getInput().lookAt(0f, 90f);
+		ctx.waitTicks(5);
+		doublePressAndHoldJump(ctx, 80);
+		fill(-5, 3, -5, 5, 3, 5, "minecraft:stone");
+		fill(3, 4, 0, 3, 5, 0, "minecraft:stone");
+		Vec3 upZombie = new Vec3(base.getX() + 3.5, base.getY() + 6, base.getZ() + 0.5);
+		Vec3 downZombie = new Vec3(base.getX() - 2.0, base.getY(), base.getZ() + 0.5);
+		spawnZombie(upZombie);
+		spawnZombie(downZombie);
+		ctx.waitTicks(5);
+		ctx.getInput().pressKey(ModKeyMappings.GROUND_SLAM);
+		ctx.waitFor(mc -> mc.player.onGround(), 60);
+		ctx.waitTicks(5);
+		Vec3 roofBlast = lastSlamAt();
+		check(roofBlast != null && Math.abs(roofBlast.y - (base.getY() + 4)) < 0.05, "the slam should go off on the roof, at " + roofBlast);
+		float up = server.computeOnServer(s -> zombiesNear(s, upZombie, 1.5).stream().map(Zombie::getHealth).findFirst().orElse(-1f));
+		float down = server.computeOnServer(s -> zombiesNear(s, downZombie, 1.5).stream().map(Zombie::getHealth).findFirst().orElse(-1f));
+		check(up >= 0f && up < 20f, "the slam's sphere should reach a zombie on a pillar 2 blocks up, health " + up);
+		check(down >= 20f, "the slam must not hit through the roof, zombie under it has health " + down);
+		clearArena();
+		server.runCommand("effect give @a minecraft:resistance infinite 255 true");
 	}
 
 	private void testLevitate(ClientGameTestContext ctx) {

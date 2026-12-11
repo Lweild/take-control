@@ -30,7 +30,7 @@ export JAVA_HOME="$HOME/.jdks/temurin-25.0.5.1"
   server state. Run only the relevant tests with `-Ptests=` (comma-separated, any order; the full run is
   ~2 min, one test ~40 s): `./gradlew runClientGameTest -Ptests=launch,shield`. Names: `locks`, `skilltree`,
   `buypoints`, `mastery`, `firing`, `formwheel`, `formdamage`, `headshots`, `launch`, `seize`, `evade`,
-  `shield`, `levitate`, `soulbound`, `hud`; groups: `skills`, `weapon`, `abilities`. Each test starts from
+  `evadestep`, `shield`, `levitate`, `levitatewater`, `slam`, `soulbound`, `hud`; groups: `skills`, `weapon`, `abilities`. Each test starts from
   `resetBetweenTests` (cleared arena, full bars, Grip, facing north) and the non-skill tests get `giveTestKit`
   first, so a test must not rely on what an earlier one left behind. New tests go in `tests()`.
   On failure, read the `AssertionError` line and `build/run/clientGameTest/crash-reports/`; screenshots
@@ -69,7 +69,11 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
 - The server sends one `PowerSync` (ammo, energy, overheated, held count) only when values change, and one `Shot` per hitscan shot.
 - **Evade:** server sets player velocity each tick with `hurtMarked = true` (sends it to the client). A tap covers
   `PowerConfig.EVADE_TAP_DISTANCE`; while the key is held the server tops the dash up a step a tick (`EvadeAbility.extendDash`,
-  out of `PowerState.dashExtra`) up to `SkillTree.evadeDistance`, until the client's `EvadeRelease` packet. Cost is flat.
+  out of `PowerState.dashExtra`) up to `SkillTree.evadeDistance`, until the client's `EvadeRelease` packet. Cost is flat. A dash tick blocked by a ledge less than
+  `PowerConfig.EVADE_STEP_UP` above the feet gets an upward velocity component (`EvadeAbility.stepUp`, server collision; the client
+  moves Y before X/Z, so it lands on top), mid-air too, where vanilla's 0.6 step doesn't apply. The server's position lags,
+  so a sent step is repeated only until the server sees the client move (`PowerState.dashStepFrom` / `dashStepY`), never re-stepped
+  before it sees the client up there.
   With Sneak held (the client sends the flag in the `Evade` packet) it is a parry instead: `PowerState.parryTicks` window,
   hits cancelled via Fabric `ServerLivingEntityEvents.ALLOW_DAMAGE` and dealt back to the attacker as thorns damage
   (thorns passes a parry, so two parrying players can't loop), projectiles bounced via vanilla's `Entity.deflection`
@@ -90,12 +94,21 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
   vanilla `RenderTypes.eyes` (emissive, translucent, no depth write; back faces culled, so quads are CCW from outside).
 - **Levitate:** the phase machine (NONE→RISING→HOVER→DESCEND) runs client-side in `ClientLevitation`, which
   applies the physics; the server mirrors the phase only to cancel fall damage and the anti-fly kick
-  (`ServerGamePacketListenerImplAccessor`). Gravity is zeroed through `LevitationHooks` + `LivingEntityGravityMixin`.
+  (`ServerGamePacketListenerImplAccessor`). Gravity is zeroed through `LevitationHooks` + `LivingEntityGravityMixin`. It can start at a water/lava surface:
+  both sides gate on the shared `LevitateAbility.isSubmerged` (liquid reaching more than 0.6 above the head), not `isInWater`;
+  on the client, touching liquid ends every phase but RISING.
   Ground Slam is a fifth phase, SLAM (key `C`, any active phase): the client plans the dive with `ClientLevitation.planSlam` (crosshair target; the dive simulated tick by tick with
   `Entity.collideBoundingBox`, which resolves Y before X/Z like the real move, then a whole-body drop) and replays that
-  exact path; the same plan draws the landing ring gizmo while levitating, so the ring is the real landing. The server checks unlock/shield/energy
+  exact path; the same plan draws the landing ring gizmo while levitating, so the ring is the real landing. Air control is zeroed
+  during the dive (`LevitationHooks.localPlayerSlamming` in `PlayerFlyingSpeedMixin`): a key nudge could catch a ledge's lip.
+  Past `SLAM_AIM_RANGE` the target is the ground under the aim line's end (one straight dive; if that line is blocked,
+  the old fly-to-the-end-then-drop path), and the plan ends at the first liquid. The server checks unlock/shield/energy
   when the phase arrives (`GroundSlamAbility.start`) and resolves the blast on landing, from either the client's NONE
-  packet or its own `onGround` check, whichever comes first (`GroundSlamAbility.finish`: no blast unless really landed).
+  packet or its own `onGround` check, whichever comes first (`GroundSlamAbility.finish`: no blast unless really landed, judged by `isStandingOnSomething`, a server collision check (the server's own tick fallback needs that *and* `onGround`, as the
+  probe alone fires while the dive skims just over a ledge):
+  the server's `onGround` flag was seen reading true mid-air on a long dive, which set the blast off short of the ring).
+  The blast is a sphere (sideways from the feet, vertically to the nearest part of the body) and skips what
+  `ServerExplosion.getSeenPercent` can't see; `PowerState.lastSlamAt` records where it went off for the gametest.
   Fall damage while levitating, or 10 ticks after, is cancelled in `ALLOW_DAMAGE` (`LevitateAbility.allowDamage`), since a
   fast dive's move packets can land before the once-a-tick fall-distance reset.
 - **Weapon:** left-click is a trigger (`ClientWeaponController` → `Trigger` packet → `item/WeaponFiring` on the server);

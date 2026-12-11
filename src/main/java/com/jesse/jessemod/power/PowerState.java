@@ -18,6 +18,11 @@ public final class PowerState {
 	public int groundedTicks;
 	/** {@code tickCount} when levitation last ended: fall damage stays off for a moment after. */
 	public int levitationEndTick = -1000;
+	/** Where the last Ground Slam went off (null before the first); the gametest checks it against the ring. */
+	public net.minecraft.world.phys.Vec3 lastSlamAt;
+	/** Where the server saw the player when the dash's last step-up was sent (null: none pending), and the feet height it aims for. */
+	public net.minecraft.world.phys.Vec3 dashStepFrom;
+	public double dashStepY;
 
 	/** Left mouse button (trigger) state, sent by the client. */
 	public boolean triggerHeld;

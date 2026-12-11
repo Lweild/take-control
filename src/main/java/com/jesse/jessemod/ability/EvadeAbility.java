@@ -21,7 +21,11 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.ProjectileDeflection;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+
+import java.util.List;
 
 /**
  * Evade: a fast dash in the direction of the movement keys (or forward). A tap goes
@@ -68,6 +72,7 @@ public final class EvadeAbility {
 		state.dashExtra = distance - state.dashRemaining;
 		state.dashHeld = true;
 		state.dashStopPending = false;
+		state.dashStepFrom = null;
 		state.dashX = dir.x;
 		state.dashZ = dir.z;
 		state.evadeCooldown = PowerConfig.EVADE_COOLDOWN;
@@ -212,12 +217,51 @@ public final class EvadeAbility {
 		state.dashStopPending = false;
 	}
 
+	/**
+	 * How far to rise this tick so the dash {@code flat} steps onto a block in its way (a slab, a
+	 * ledge it hits just under the top, even mid-air) instead of stopping against it and falling.
+	 * 0 when nothing is in the way, or it's a full block (or more) above the feet, or there's no
+	 * room on top. Vanilla's own step-up only works on the ground and up to 0.6.
+	 */
+	public static double stepUp(Entity player, Vec3 flat) {
+		Level level = player.level();
+		AABB box = player.getBoundingBox();
+		Vec3 moved = Entity.collideBoundingBox(player, flat, box, level, List.of());
+		if (moved.horizontalDistanceSqr() >= flat.horizontalDistanceSqr() - 1.0E-6) return 0.0;
+		double up = Entity.collideBoundingBox(player, new Vec3(0, PowerConfig.EVADE_STEP_UP, 0), box, level, List.of()).y;
+		if (up <= 1.0E-3) return 0.0;
+		AABB raised = box.move(0, up, 0);
+		Vec3 movedUp = Entity.collideBoundingBox(player, flat, raised, level, List.of());
+		if (movedUp.horizontalDistanceSqr() <= moved.horizontalDistanceSqr() + 0.01) return 0.0;
+		// Settle down onto what's in the way, just past where we hit it (not at the end of the whole
+		// step, which may be past a thin wall or off the far side of a narrow ledge): its top's height.
+		Vec3 dir = flat.normalize();
+		double into = Math.min(Math.sqrt(movedUp.horizontalDistanceSqr()), Math.sqrt(moved.horizontalDistanceSqr()) + 0.05);
+		double down = Entity.collideBoundingBox(player, new Vec3(0, -up, 0), raised.move(dir.x * into, 0, dir.z * into), level, List.of()).y;
+		double rise = up + down;
+		return rise > 1.0E-3 && rise < PowerConfig.EVADE_STEP_UP - 1.0E-3 ? rise : 0.0;
+	}
+
 	private static void applyDash(ServerPlayer player, PowerState state) {
 		if (state.dashRemaining > 0) {
 			double step = Math.min(PowerConfig.EVADE_SPEED, state.dashRemaining);
 			state.dashRemaining -= step;
-			// Flat dash: no vertical velocity, so an air-dash briefly "hangs" like in the game.
-			player.setDeltaMovement(state.dashX * step, 0.0, state.dashZ * step);
+			// Flat dash: no vertical velocity, so an air-dash briefly "hangs" like in the game. A low
+			// ledge in the way is stepped onto instead (the client moves up before sideways).
+			Vec3 flat = new Vec3(state.dashX * step, 0.0, state.dashZ * step);
+			// The server's position lags the client's. Until it shows the client has moved since a
+			// step was sent, send that same rise again (a later velocity packet overwrites the
+			// earlier one, so it must say the same); once it has moved, don't step again until it
+			// shows the client up there, or a client that's already on top gets lifted a second time.
+			double rise = 0.0;
+			if (state.dashStepFrom != null && player.position().equals(state.dashStepFrom)) {
+				rise = state.dashStepY - player.getY();
+			} else if (state.dashStepFrom == null || player.getY() >= state.dashStepY - 1.0E-3) {
+				rise = stepUp(player, flat);
+				state.dashStepFrom = rise > 0.0 ? player.position() : null;
+				state.dashStepY = player.getY() + rise;
+			}
+			player.setDeltaMovement(flat.x, rise, flat.z);
 			if (state.dashRemaining <= 0) state.dashStopPending = true;
 			player.level().sendParticles(ParticleTypes.POOF, player.getX(), player.getY() + 0.6, player.getZ(),
 					2, 0.15, 0.3, 0.15, 0.0);

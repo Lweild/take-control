@@ -9,6 +9,10 @@ import com.jesse.jessemod.power.Unlocks;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.core.BlockPos;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.sounds.SoundEvents;
@@ -31,7 +35,22 @@ public final class LevitateAbility {
 
 	public static boolean canLevitate(ServerPlayer player) {
 		return player.isAlive() && !player.isSpectator() && !player.getAbilities().flying
-				&& !player.isFallFlying() && !player.isPassenger() && !player.isInWater() && !player.isInLava();
+				&& !player.isFallFlying() && !player.isPassenger() && !isSubmerged(player);
+	}
+
+	/**
+	 * Deeper under water or lava than bobbing at the surface: the liquid reaches more than
+	 * {@link #SURFACE_MARGIN} above the top of the head (that margin covers the dip between two
+	 * jump presses). At the surface Levitate can start and rise out of it. Shared with
+	 * {@code ClientLevitation}, so both sides agree. (Vanilla's fluid height only sees the blocks
+	 * the body is in, so it can't tell "just under" from "deep".)
+	 */
+	public static boolean isSubmerged(Entity entity) {
+		double probe = entity.getBoundingBox().maxY + SURFACE_MARGIN;
+		BlockPos pos = BlockPos.containing(entity.getX(), probe, entity.getZ());
+		FluidState fluid = entity.level().getFluidState(pos);
+		return (fluid.is(FluidTags.WATER) || fluid.is(FluidTags.LAVA))
+				&& pos.getY() + fluid.getHeight(entity.level(), pos) >= probe;
 	}
 
 	/**
@@ -46,6 +65,8 @@ public final class LevitateAbility {
 	}
 
 	private static final int FALL_GRACE_TICKS = 10;
+	/** How far under the surface the top of the head may be and still count as at the surface. */
+	private static final double SURFACE_MARGIN = 0.6;
 
 	/** Ends levitation (any phase) on the server. */
 	public static void end(ServerPlayer player, PowerState state) {
@@ -95,7 +116,10 @@ public final class LevitateAbility {
 		player.resetFallDistance();
 		((ServerGamePacketListenerImplAccessor) player.connection).jessemod$setAboveGroundTickCount(0);
 
-		if (state.levitation == LevitationPhase.SLAM && (player.onGround() || !canLevitate(player))) {
+		// Both the client's flag and a real block below: the flag alone was seen true in mid-air, and
+		// the collision check alone also fires while the dive skims just over a ledge on its way down.
+		if (state.levitation == LevitationPhase.SLAM
+				&& ((player.onGround() && GroundSlamAbility.isStandingOnSomething(player)) || !canLevitate(player))) {
 			GroundSlamAbility.finish(player, state);
 			return;
 		}

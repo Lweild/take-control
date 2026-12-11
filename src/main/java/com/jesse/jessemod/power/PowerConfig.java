@@ -99,6 +99,8 @@ public final class PowerConfig {
 	public static final double EVADE_SPEED = 2.5;
 	/** A tap of the Evade key dashes this far (or the player's whole Evade distance, if that's shorter). */
 	public static final double EVADE_TAP_DISTANCE = 4.0;
+	/** A dash steps up onto anything in its way whose top is less than this far above the feet (even mid-air). */
+	public static final double EVADE_STEP_UP = 1.0;
 	/** How long a parry blocks hits (0.4 s). */
 	public static int PARRY_WINDOW_TICKS = 8;
 

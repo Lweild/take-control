@@ -15,6 +15,12 @@ public abstract class PlayerFlyingSpeedMixin {
 	private void jessemod$levitationAirControl(CallbackInfoReturnable<Float> cir) {
 		Player self = (Player) (Object) this;
 		if (LevitationHooks.isLocalLevitating(self)) {
+			// A Ground Slam dive replays its planned path exactly: movement keys must not nudge it off
+			// (a nudge onto a ledge's lip landed the slam there, short of the ring).
+			if (LevitationHooks.localPlayerSlamming) {
+				cir.setReturnValue(0f);
+				return;
+			}
 			cir.setReturnValue(self.isSprinting() ? PowerConfig.LEVITATE_AIR_SPEED_SPRINT : PowerConfig.LEVITATE_AIR_SPEED);
 		}
 	}

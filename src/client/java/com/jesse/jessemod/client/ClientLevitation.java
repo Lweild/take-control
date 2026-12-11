@@ -1,5 +1,6 @@
 package com.jesse.jessemod.client;
 
+import com.jesse.jessemod.ability.LevitateAbility;
 import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.network.ModPayloads;
 import com.jesse.jessemod.power.LevitationHooks;
@@ -84,9 +85,13 @@ public final class ClientLevitation {
 		boolean jumpPressed = jumpDown && !jumpWasDown;
 		jumpWasDown = jumpDown;
 
-		boolean blocked = player.getAbilities().flying || player.getAbilities().mayfly || player.isInWater()
-				|| player.isInLava() || player.isFallFlying() || player.isPassenger() || player.isSpectator() || !player.isAlive();
-		if (player.onGround()) mustLand = false;
+		boolean blocked = player.getAbilities().flying || player.getAbilities().mayfly || LevitateAbility.isSubmerged(player)
+				|| player.isFallFlying() || player.isPassenger() || player.isSpectator() || !player.isAlive();
+		// At a water or lava surface (head out) Levitate can start, and rising carries us out of it;
+		// any other phase touching it ends there, like landing.
+		boolean inLiquid = player.isInWater() || player.isInLava();
+		boolean splashed = inLiquid && phase != LevitationPhase.RISING;
+		if (player.onGround() || inLiquid) mustLand = false;
 
 		boolean locked = !Unlocks.has(player, Unlock.LEVITATE);
 		if (phase == LevitationPhase.SLAM && player.onGround()) {
@@ -96,7 +101,7 @@ public final class ClientLevitation {
 		// Vines, ladders and scaffolding would cap the dive at climbing speed (and Sneak would stop it):
 		// end it there instead. Off the ground, the server ends it without a blast.
 		boolean caught = phase == LevitationPhase.SLAM && player.onClimbable();
-		if (phase.active() && (blocked || player.onGround() || locked || caught)) {
+		if (phase.active() && (blocked || splashed || player.onGround() || locked || caught)) {
 			setPhase(LevitationPhase.NONE);
 		}
 
@@ -145,6 +150,7 @@ public final class ClientLevitation {
 
 		// Gravity is ours to control in every phase except a normal-speed fall.
 		LevitationHooks.localPlayerLevitating = phase.active() && !isNormalFall();
+		LevitationHooks.localPlayerSlamming = phase == LevitationPhase.SLAM;
 		applyPhysics(player);
 		drawSlamOutline(player);
 	}
@@ -214,32 +220,16 @@ public final class ClientLevitation {
 	 */
 	public static SlamPlan planSlam(LocalPlayer player) {
 		Level level = player.level();
-		double speed = -PowerConfig.SLAM_SPEED;
-		Vec3 pos = player.position();
-		AABB box = player.getBoundingBox();
-		List<Vec3> path = new ArrayList<>();
-		Vec3 aim = aimedSpot(player);
-		if (aim != null) {
-			// Arrive a little above the spot and drop onto it, rather than skimming the last edge.
-			Vec3 above = aim.add(0, Math.min(SLAM_ARRIVE_ABOVE, Math.max(0.0, (pos.y - aim.y) * 0.5)), 0);
-			for (int k = 0; k < SLAM_MAX_STEPS; k++) {
-				Vec3 to = above.subtract(pos);
-				if (to.lengthSqr() < 1.0E-4) break;
-				Vec3 want = to.lengthSqr() <= speed * speed ? to : to.normalize().scale(speed);
-				Vec3 move = Entity.collideBoundingBox(player, want, box, level, List.of());
-				if (move.distanceToSqr(want) > 1.0E-6) {
-					Vec3 flat = new Vec3(want.x, 0, want.z);
-					if (flat.lengthSqr() > 1.0E-6 && Entity.collideBoundingBox(player, flat, box, level, List.of()).distanceToSqr(flat) < 1.0E-6) {
-						move = flat;
-					} else {
-						break;
-					}
-				}
-				pos = pos.add(move);
-				box = box.move(move);
-				path.add(pos);
-			}
-		}
+		Aim aim = aimedSpot(player);
+		Dive dive = aim == null ? new Dive(List.of(), player.position(), player.getBoundingBox(), true, false)
+				: dive(player, aim.target());
+		// Aimed past reach, the straight line to the ground can hit terrain the aim line clears
+		// (a wall, a hill's shoulder): then fly the aim line to its end and drop, as the crosshair says.
+		if (!dive.arrived() && aim != null && aim.fallback() != null) dive = dive(player, aim.fallback());
+		if (dive.inLiquid()) return new SlamPlan(dive.path(), dive.pos());
+		Vec3 pos = dive.pos();
+		AABB box = dive.box();
+		List<Vec3> path = dive.path();
 		// The drop: the whole body, so a slab or fence post under one edge holds us up like it will.
 		Vec3 drop = Entity.collideBoundingBox(player, new Vec3(0, -SLAM_GROUND_SEARCH, 0), box, level, List.of());
 		Vec3 landing = drop.y <= -SLAM_GROUND_SEARCH + 1.0E-4 ? null : pos.add(drop);
@@ -252,15 +242,51 @@ public final class ClientLevitation {
 		return new SlamPlan(path, landing);
 	}
 
+	/** Where the dive aims, and for an aim past reach, the aim line's end to fly to if the straight dive is blocked. */
+	private record Aim(Vec3 target, Vec3 fallback) {}
+
+	/** A simulated dive: the feet after each tick, where it ended, and whether it got there (or hit water / lava). */
+	private record Dive(List<Vec3> path, Vec3 pos, AABB box, boolean arrived, boolean inLiquid) {}
+
+	private static Dive dive(LocalPlayer player, Vec3 aim) {
+		Level level = player.level();
+		double speed = -PowerConfig.SLAM_SPEED;
+		Vec3 pos = player.position();
+		AABB box = player.getBoundingBox();
+		List<Vec3> path = new ArrayList<>();
+		// Arrive a little above the spot and drop onto it, rather than skimming the last edge.
+		Vec3 above = aim.add(0, Math.min(SLAM_ARRIVE_ABOVE, Math.max(0.0, (pos.y - aim.y) * 0.5)), 0);
+		for (int k = 0; k < SLAM_MAX_STEPS; k++) {
+			Vec3 to = above.subtract(pos);
+			if (to.lengthSqr() < 1.0E-4) return new Dive(path, pos, box, true, false);
+			Vec3 want = to.lengthSqr() <= speed * speed ? to : to.normalize().scale(speed);
+			Vec3 move = Entity.collideBoundingBox(player, want, box, level, List.of());
+			if (move.distanceToSqr(want) > 1.0E-6) {
+				Vec3 flat = new Vec3(want.x, 0, want.z);
+				if (flat.lengthSqr() > 1.0E-6 && Entity.collideBoundingBox(player, flat, box, level, List.of()).distanceToSqr(flat) < 1.0E-6) {
+					move = flat;
+				} else {
+					return new Dive(path, pos, box, false, false);
+				}
+			}
+			pos = pos.add(move);
+			box = box.move(move);
+			path.add(pos);
+			// Touching water or lava ends the dive (and goes off) right there.
+			if (level.containsAnyLiquid(box)) return new Dive(path, pos, box, true, true);
+		}
+		return new Dive(path, pos, box, false, false);
+	}
+
 	/**
 	 * What the dive aims at, under the crosshair: an enemy (its feet); a block's top or a liquid's
 	 * surface; the top of a low step (a side face at most a block below its top, with room above);
 	 * otherwise, for a side, the air just in front of it (past any vines), to drop down from.
-	 * Past {@link PowerConfig#SLAM_AIM_RANGE}, while looking below the horizon, the far end of the
-	 * aim line. A spot higher than our feet is flown to level, then dropped from. Null (straight
+	 * Past {@link PowerConfig#SLAM_AIM_RANGE}, while looking below the horizon, the ground under the
+	 * far end of the aim line (that end itself is the fallback). A spot higher than our feet is flown to level, then dropped from. Null (straight
 	 * down) only for aiming at the sky or above us.
 	 */
-	private static Vec3 aimedSpot(LocalPlayer player) {
+	private static Aim aimedSpot(LocalPlayer player) {
 		Level level = player.level();
 		Vec3 eye = player.getEyePosition();
 		Vec3 view = player.getViewVector(1f);
@@ -271,11 +297,17 @@ public final class ClientLevitation {
 				player.getBoundingBox().expandTowards(reach.subtract(eye)).inflate(1.0),
 				e -> Hitscan.isTargetable(player, e), eye.distanceToSqr(reach));
 		Vec3 target;
+		Vec3 fallback = null;
 		if (mob != null) {
 			target = mob.getEntity().position();
 		} else if (hit.getType() == HitResult.Type.MISS) {
 			if (view.y > -0.05) return null; // the sky
-			target = end;
+			// Out of reach: the ground under the aim line's far end, so the dive is one straight
+			// line down to it instead of flying level to a point in mid-air and dropping from there.
+			BlockHitResult below = level.clip(new ClipContext(end, end.add(0, -SLAM_GROUND_SEARCH, 0),
+					ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, player));
+			target = below.getType() == HitResult.Type.MISS ? end : below.getLocation();
+			fallback = end;
 		} else if (hit.getDirection() == Direction.UP) {
 			target = hit.getLocation();
 		} else {
@@ -283,7 +315,8 @@ public final class ClientLevitation {
 		}
 		double feet = player.getY();
 		if (target.y > feet + 0.5) return null;
-		return new Vec3(target.x, Math.min(target.y, feet), target.z);
+		return new Aim(new Vec3(target.x, Math.min(target.y, feet), target.z),
+				fallback == null ? null : new Vec3(fallback.x, Math.min(fallback.y, feet), fallback.z));
 	}
 
 	/** For a hit on a block's side: its top if it's a low step with room for us, else in front of it. */
@@ -339,6 +372,7 @@ public final class ClientLevitation {
 		if (next == LevitationPhase.DESCEND) normalFall = false; // always start the descent slow
 		if (next.active()) mustLand = true;
 		LevitationHooks.localPlayerLevitating = next.active();
+		LevitationHooks.localPlayerSlamming = next == LevitationPhase.SLAM;
 		ClientPlayNetworking.send(new ModPayloads.Levitate(next.ordinal()));
 	}
 
@@ -347,5 +381,6 @@ public final class ClientLevitation {
 		activePlan = null;
 		mustLand = false;
 		LevitationHooks.localPlayerLevitating = false;
+		LevitationHooks.localPlayerSlamming = false;
 	}
 }
