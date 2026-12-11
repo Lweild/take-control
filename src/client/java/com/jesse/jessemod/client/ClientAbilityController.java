@@ -291,7 +291,8 @@ public final class ClientAbilityController {
 		}
 
 		while (ModKeyMappings.SHIELD.consumeClick()) {
-			// Lowering always works; raising needs the unlock (the server checks too). Sneak = the light shield.
+			// Lowering always works; raising needs the unlock (the server checks too). Sneak = the light shield
+			// (or, with a light shield up, a refill).
 			if (!ShieldAbility.isShielded(player) && Unlocks.refuseIfLocked(player, Unlock.SHIELD)) continue;
 			ClientPlayNetworking.send(new ModPayloads.Shield(mc.options.keyShift.isDown())); // the key, like the parry: the sneak flag lags
 		}

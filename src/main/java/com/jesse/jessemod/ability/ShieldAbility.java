@@ -39,7 +39,8 @@ import net.minecraft.world.phys.Vec3;
  *       weapon, place blocks...), Launch, Seize or melee, but you can still move, levitate, evade,
  *       mine and open doors. Launch objects you already hold stay up until it drops.</li>
  *   <li>Sneak + Shield raises a light shield instead: the same cost for {@link #LIGHT_FRACTION} of the
- *       durability, none of the restrictions, and no refund when you lower it.</li>
+ *       durability, none of the restrictions, and no refund when you lower it. Sneak + Shield again
+ *       while a light shield is up refills it, for the full cost again.</li>
  * </ul>
  * The durability lives in the synced {@link ModAttachments#SHIELD} attachment, so it is the
  * one source of truth for the server's checks, every client's bubble and the owner's HUD.
@@ -108,14 +109,16 @@ public final class ShieldAbility {
 
 	/**
 	 * Shield key: raise the shield (a light one with {@code light}: Sneak held), or lower it if it's
-	 * already up (a full one refunds energy for the durability left, a light one nothing).
+	 * already up (a full one refunds energy for the durability left, a light one nothing). Sneak + Shield
+	 * on a light shield refills it instead.
 	 */
 	public static void toggle(ServerPlayer player, boolean light) {
 		if (player.isSpectator() || !player.isAlive()) return;
 		PowerState state = PowerManager.get(player);
 		float left = durability(player);
 		if (left > 0f) {
-			lower(player, state, left, false);
+			if (light && isLight(player)) refillLight(player, state, left);
+			else lower(player, state, left, false);
 			return;
 		}
 		// Lowering is always allowed (it may have been locked while up); raising needs the unlock.
@@ -128,7 +131,22 @@ public final class ShieldAbility {
 			player.stopUsingItem();
 			state.triggerHeld = false;
 		}
+		raiseEffects(player);
+	}
 
+	/**
+	 * Sneak + Shield with a light shield up: back to full light durability for the full cost again.
+	 * Nothing happens (and nothing is spent) if it's already full, Shield got locked, or energy is short.
+	 */
+	private static void refillLight(ServerPlayer player, PowerState state, float left) {
+		float durability = SkillTree.shieldDurability(player) * LIGHT_FRACTION;
+		if (left >= durability || Unlocks.refuseIfLocked(player, Unlock.SHIELD)) return;
+		if (!PowerManager.trySpendEnergy(player, state, PowerConfig.SHIELD_COST)) return;
+		player.setAttached(ModAttachments.SHIELD, new Charge(durability, durability, true));
+		raiseEffects(player);
+	}
+
+	private static void raiseEffects(ServerPlayer player) {
 		ServerLevel level = player.level();
 		Vec3 c = player.getBoundingBox().getCenter();
 		level.sendParticles(ParticleTypes.ELECTRIC_SPARK, c.x, c.y, c.z, 30, 0.7, 0.7, 0.7, 0.15);

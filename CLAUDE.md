@@ -83,7 +83,8 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
   read one value (`ShieldAbility.durability` / `fraction`, both sides).
   Hits are absorbed in `ALLOW_DAMAGE`, registered *after* the parry; cancelling skips vanilla's hurt cooldown, so
   `ShieldAbility.allowDamage` re-implements it (`invulnerableTime` / `lastHurt` via `LivingEntityAccessor`).
-  Sneak + Shield raises a *light* shield (`Charge.light`, `LIGHT_FRACTION` of the durability, full cost, no refund on lowering)
+  Sneak + Shield raises a *light* shield (`Charge.light`, `LIGHT_FRACTION` of the durability, full cost, no refund on lowering;
+  Sneak + Shield on a light shield refills it for the full cost: `ShieldAbility.refillLight`)
   that restricts nothing: restriction checks use `ShieldAbility.restricts`, damage soaking uses `isShielded`.
   A full shield is a defensive stance: `ShieldAbility.refuseIfShielded` (both sides; shows "Lower your shield first") gates
   item use (common mixins `ItemStackShieldMixin`; `BlockStateUseItemMixin` turns block+item into an empty-hand

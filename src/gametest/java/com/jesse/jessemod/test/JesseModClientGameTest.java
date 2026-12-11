@@ -1936,6 +1936,26 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		check(serverUsingItem(), "right-click should aim under a light shield");
 		ctx.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT);
 		ctx.waitTicks(2);
+		// Sneak + Shield again refills it, for the full cost again.
+		setEnergy(PowerConfig.MAX_ENERGY);
+		ctx.getInput().holdKey(options -> options.keyShift);
+		ctx.waitTicks(2);
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
+		ctx.waitTicks(3);
+		ctx.getInput().releaseKey(options -> options.keyShift);
+		ctx.waitTicks(2);
+		check(near(shieldLeft(), lightMax) && server.computeOnServer(s -> ShieldAbility.isLight(player(s))),
+				"Sneak + Shield should refill the light shield, left " + shieldLeft());
+		check(near(energy(), PowerConfig.MAX_ENERGY - PowerConfig.SHIELD_COST), "a refill should cost the full " + PowerConfig.SHIELD_COST + " energy, energy " + energy());
+		// Already full: nothing spent.
+		ctx.getInput().holdKey(options -> options.keyShift);
+		ctx.waitTicks(2);
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
+		ctx.waitTicks(3);
+		ctx.getInput().releaseKey(options -> options.keyShift);
+		ctx.waitTicks(2);
+		check(near(shieldLeft(), lightMax) && near(energy(), PowerConfig.MAX_ENERGY - PowerConfig.SHIELD_COST),
+				"refilling a full light shield should do nothing, energy " + energy());
 		// Lowering it gives nothing back.
 		setEnergy(50f);
 		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
