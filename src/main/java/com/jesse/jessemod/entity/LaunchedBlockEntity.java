@@ -91,8 +91,16 @@ public class LaunchedBlockEntity extends Entity {
 	private static final double RETURN_SPEED = 0.9;
 	private static final int MAX_RETURN_TICKS = 60;
 
+	/** Held objects are drawn at this size so three of them leave the view clear; thrown ones are full size. */
+	public static final float HELD_RENDER_SCALE = 0.55f;
+	/** How much of the size change happens per tick when an object is picked up or thrown. */
+	private static final float RENDER_SCALE_STEP = 0.15f;
+
 	private int flightTicks;
 	private int heldTicks;
+	/** Client only: the drawn size, easing toward {@link #HELD_RENDER_SCALE} while held and 1 otherwise. */
+	private float renderScale = 1f;
+	private float renderScaleO = 1f;
 	/**
 	 * Server only: what to give back on cancel. The block item taken from the inventory, or an
 	 * arrow's pickup item (empty if the arrow couldn't be picked up, for other projectiles, or if
@@ -240,6 +248,11 @@ public class LaunchedBlockEntity extends Entity {
 		return getMode() == MODE_HELD;
 	}
 
+	/** Client only: the size to draw this frame (shrunk while held, see {@link #HELD_RENDER_SCALE}). */
+	public float getRenderScale(float partialTick) {
+		return Mth.lerp(partialTick, renderScaleO, renderScale);
+	}
+
 	public boolean isLaunched() {
 		return getMode() == MODE_LAUNCHED;
 	}
@@ -307,6 +320,12 @@ public class LaunchedBlockEntity extends Entity {
 		Level level = level();
 		Entity ownerEntity = level.getEntity(getOwnerId());
 		Player owner = ownerEntity instanceof Player p ? p : null;
+
+		if (level.isClientSide()) {
+			renderScaleO = renderScale;
+			float target = isHeld() ? HELD_RENDER_SCALE : 1f;
+			renderScale += Mth.clamp(target - renderScale, -RENDER_SCALE_STEP, RENDER_SCALE_STEP);
+		}
 
 		switch (getMode()) {
 			case MODE_LAUNCHED -> tickLaunched(level, owner);

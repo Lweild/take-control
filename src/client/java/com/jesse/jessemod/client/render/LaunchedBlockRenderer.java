@@ -32,7 +32,8 @@ import java.util.WeakHashMap;
  *   <li>Caught projectile (arrow, fireball...): the same dummy trick with the projectile's own
  *       renderer, pointed along its heading.</li>
  * </ul>
- * Held objects wobble gently; thrown ones tumble.
+ * Held objects are drawn smaller ({@link LaunchedBlockEntity#HELD_RENDER_SCALE}) and wobble gently;
+ * thrown ones grow back to full size and tumble. Caught projectiles are small already and keep their size.
  */
 public class LaunchedBlockRenderer extends EntityRenderer<LaunchedBlockEntity, LaunchedBlockRenderer.State> {
 	private final FallingBlockRenderer blockRenderer;
@@ -55,6 +56,8 @@ public class LaunchedBlockRenderer extends EntityRenderer<LaunchedBlockEntity, L
 		public float bodyHeight;
 		/** A caught projectile: drawn pointing along its heading, without tumbling. */
 		public boolean projectile;
+		/** Shrunk while held so held objects don't fill the owner's view. */
+		public float drawScale = 1f;
 	}
 
 	@Override
@@ -69,6 +72,7 @@ public class LaunchedBlockRenderer extends EntityRenderer<LaunchedBlockEntity, L
 		state.bodyState = null;
 		state.bodyRenderer = null;
 		state.projectile = entity.isProjectile();
+		state.drawScale = entity.getRenderScale(partialTick);
 
 		EntityType<?> bodyType = entity.getBodyType();
 		if (bodyType != null) {
@@ -140,8 +144,9 @@ public class LaunchedBlockRenderer extends EntityRenderer<LaunchedBlockEntity, L
 			poseStack.popPose();
 			return;
 		}
-		// Rotate around the object's centre, not its base.
+		// Rotate and scale around the object's centre, not its base.
 		poseStack.translate(0, pivot, 0);
+		poseStack.scale(state.drawScale, state.drawScale, state.drawScale);
 		if (state.launched) {
 			poseStack.mulPose(Axis.XP.rotationDegrees(t * 28f));
 			poseStack.mulPose(Axis.ZP.rotationDegrees(t * 19f));
