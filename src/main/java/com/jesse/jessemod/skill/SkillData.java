@@ -203,18 +203,24 @@ public final class SkillData {
 		return new SkillData(next, points, mastery, masteryPoints, masteryKills);
 	}
 
-	/** One more mastery level of {@code node} for one mastery point. Call only when {@link #canUpgradeMastery} is true. */
-	public SkillData upgradeMastery(SkillNode node) {
-		byte[] next = mastery.clone();
-		next[node.ordinal()]++;
-		return new SkillData(levels, points, next, masteryPoints - 1, masteryKills);
+	/** Shared by the skill tooltip and the server transaction. */
+	public int masteryToSpend(SkillNode node) {
+		return Math.min(masteryPoints, SkillTree.masteryCap(node) - mastery(node));
 	}
 
-	/** One mastery level of {@code node} back as a mastery point. Call only when {@code mastery(node) > 0}. */
-	public SkillData refundMastery(SkillNode node) {
+	public SkillData upgradeMastery(SkillNode node, boolean bulk) {
+		int amount = masteryToSpend(node);
+		if (!bulk) amount = Math.min(1, amount);
 		byte[] next = mastery.clone();
-		next[node.ordinal()]--;
-		return new SkillData(levels, points, next, masteryPoints + 1, masteryKills);
+		next[node.ordinal()] += amount;
+		return new SkillData(levels, points, next, masteryPoints - amount, masteryKills);
+	}
+
+	public SkillData refundMastery(SkillNode node, boolean bulk) {
+		int amount = bulk ? mastery(node) : Math.min(1, mastery(node));
+		byte[] next = mastery.clone();
+		next[node.ordinal()] -= amount;
+		return new SkillData(levels, points, next, masteryPoints + amount, masteryKills);
 	}
 
 	/** Unspent mastery points, clamped so spent + unspent stays within {@link SkillTree#TOTAL_MASTERY}. */

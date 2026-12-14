@@ -1,5 +1,6 @@
 package com.jesse.jessemod.power;
 
+import com.jesse.jessemod.ability.EvadeAbility;
 import com.jesse.jessemod.ability.LaunchAbility;
 import com.jesse.jessemod.ability.SeizeAbility;
 import com.jesse.jessemod.ability.ShieldAbility;
@@ -97,6 +98,7 @@ public final class Unlocks {
 			case PARRY -> {
 				if (state.parryTicks > 0) {
 					state.parryTicks = 0;
+					EvadeAbility.syncParry(player, state);
 					PowerManager.refundEnergy(player, state, SkillTree.evadeCost(player) * (state.parryLanded ? 1f : 0.5f));
 				}
 			}

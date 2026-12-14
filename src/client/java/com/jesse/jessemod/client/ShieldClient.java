@@ -1,6 +1,8 @@
 package com.jesse.jessemod.client;
 
 import com.jesse.jessemod.ability.ShieldAbility;
+import com.jesse.jessemod.client.HudLayout.Box;
+import com.jesse.jessemod.client.HudLayout.Part;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -9,6 +11,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
 import org.joml.Matrix3x2fStack;
@@ -106,57 +109,100 @@ public final class ShieldClient {
 		return p == null || !p.isAlive() || p.isSpectator() ? 0f : ShieldAbility.durability(p);
 	}
 
-	/** INFO_BAR: the shield bar replaces whichever bar vanilla would show (XP, jump, locator). */
+	private record Meter(Box bar, Box number, String text) {}
+
+	/** Resolve each layer from the current layout, independent of HUD extraction order. */
+	private static Meter meter(GuiGraphicsExtractor g, HudLayout layout, int durability) {
+		int w = g.guiWidth(), h = g.guiHeight();
+		Font font = Minecraft.getInstance().font;
+		String text = Integer.toString(durability);
+		Box bar = layout.place(Part.SHIELD, w, h, w / 2, h - 24 - BAR_HEIGHT * layout.scale(Part.SHIELD) / 2, BAR_WIDTH, BAR_HEIGHT);
+		Box number = layout.place(Part.DURABILITY, w, h, bar.x(), bar.top() - 2 * layout.scale(Part.DURABILITY),
+				font.width(text) + 2, font.lineHeight + 2);
+		return new Meter(bar, number, text);
+	}
+
+	private static Meter visibleMeter(GuiGraphicsExtractor g) {
+		if (Minecraft.getInstance().gui.screen() instanceof HudEditorScreen editor) {
+			return meter(g, editor.previewLayout(), 34);
+		}
+		float left = shownDurability();
+		return left > 0 ? meter(g, HudLayout.active(), Mth.ceil(left)) : null;
+	}
+
+	private static boolean overlaps(Box box, int x, int y, int width, int height) {
+		return box.left() < x + width && box.left() + box.width() > x && box.top() < y + height && box.bottom() > y;
+	}
+
+	/** Keep XP, jump or locator information when the shield no longer occupies its slot. */
 	public static HudElement wrapInfoBar(HudElement vanilla) {
 		return (g, delta) -> {
-			if (!renderShieldBar(g, delta)) vanilla.extractRenderState(g, delta);
+			Meter meter = visibleMeter(g);
+			if (meter == null || !overlaps(meter.bar, (g.guiWidth() - BAR_WIDTH) / 2,
+					g.guiHeight() - 24 - BAR_HEIGHT, BAR_WIDTH, BAR_HEIGHT)) {
+				vanilla.extractRenderState(g, delta);
+			}
+			if (meter != null && !(Minecraft.getInstance().gui.screen() instanceof HudEditorScreen)) {
+				renderShieldBar(g, delta, meter);
+			}
 		};
 	}
 
-	/**
-	 * EXPERIENCE_LEVEL: hidden while the shield is up (the durability number takes its place).
-	 * Vanilla only calls this at level 1+, so the number itself is drawn with the bar.
-	 */
+	/** The number can move independently from the bar. Match vanilla's outlined text bounds. */
 	public static HudElement wrapExperienceLevel(HudElement vanilla) {
 		return (g, delta) -> {
-			if (shownDurability() <= 0f) vanilla.extractRenderState(g, delta);
+			Minecraft mc = Minecraft.getInstance();
+			Meter meter = visibleMeter(g);
+			if (meter != null && mc.player != null) {
+				int width = mc.font.width(Component.translatable("gui.experience.level", mc.player.experienceLevel));
+				if (overlaps(meter.number, (g.guiWidth() - width) / 2 - 1, g.guiHeight() - 24 - mc.font.lineHeight - 3,
+						width + 2, mc.font.lineHeight + 2)) return;
+			}
+			vanilla.extractRenderState(g, delta);
 		};
 	}
 
-	private static boolean renderShieldBar(GuiGraphicsExtractor g, DeltaTracker delta) {
-		float left = shownDurability();
-		if (left <= 0f) return false;
+	private static void renderShieldBar(GuiGraphicsExtractor g, DeltaTracker delta, Meter meter) {
 		Minecraft mc = Minecraft.getInstance();
 		float partial = delta.getGameTimeDeltaPartialTick(true);
-		int x = (g.guiWidth() - BAR_WIDTH) / 2;
-		int y = g.guiHeight() - 24 - BAR_HEIGHT;
 		float frac = ShieldAbility.fraction(mc.player);
 		float flash = flash(mc.player, partial);
 		// Under a quarter left the bar pulses, so a nearly broken shield is hard to miss.
 		float pulse = frac < 0.25f ? 0.5f + 0.5f * Mth.sin((mc.player.tickCount + partial) * 0.6f) : 0f;
+		drawShield(g, meter, frac, flash, pulse);
+	}
 
-		g.fill(x, y, x + BAR_WIDTH, y + BAR_HEIGHT, 0xFF000000);
-		g.fill(x + 1, y + 1, x + BAR_WIDTH - 1, y + BAR_HEIGHT - 1, COLOR_TRACK);
+	static void previewShield(GuiGraphicsExtractor g, HudLayout layout) {
+		drawShield(g, meter(g, layout, 34), 0.75f, 0, 0);
+	}
+
+	private static void drawShield(GuiGraphicsExtractor g, Meter meter, float frac, float flash, float pulse) {
+		meter.bar.push(g);
+		g.pose().translate(-BAR_WIDTH / 2f, -BAR_HEIGHT / 2f);
+		g.fill(0, 0, BAR_WIDTH, BAR_HEIGHT, 0xFF000000);
+		g.fill(1, 1, BAR_WIDTH - 1, BAR_HEIGHT - 1, COLOR_TRACK);
 		int inner = BAR_WIDTH - 2;
 		int filled = Math.round(inner * frac);
 		if (filled > 0) {
-			g.fillGradient(x + 1, y + 1, x + 1 + filled, y + BAR_HEIGHT - 1,
+			g.fillGradient(1, 1, 1 + filled, BAR_HEIGHT - 1,
 					mix(COLOR_TOP, 0xFFFFFFFF, Math.max(flash, pulse * 0.4f)),
 					mix(COLOR_BOTTOM, 0xFFFFFFFF, flash * 0.6f));
 		}
 		// A notch every 10%, like the energy bar.
 		for (int k = 1; k < 10; k++) {
-			int nx = x + 1 + inner * k / 10;
-			g.fill(nx, y + 1, nx + 1, y + BAR_HEIGHT - 1, COLOR_NOTCH);
+			int nx = 1 + inner * k / 10;
+			g.fill(nx, 1, nx + 1, BAR_HEIGHT - 1, COLOR_NOTCH);
 		}
-		drawNumber(g, mc.font, Integer.toString(Mth.ceil(left)), mix(COLOR_NUMBER, 0xFFFFFFFF, flash));
-		return true;
+		g.pose().popMatrix();
+		meter.number.push(g);
+		drawNumber(g, Minecraft.getInstance().font, meter.text, mix(COLOR_NUMBER, 0xFFFFFFFF, flash));
+		g.pose().popMatrix();
 	}
 
 	/** The durability number, outlined exactly like vanilla's XP level. */
 	private static void drawNumber(GuiGraphicsExtractor g, Font font, String text, int color) {
-		int x = (g.guiWidth() - font.width(text)) / 2;
-		int y = g.guiHeight() - 24 - font.lineHeight - 2;
+		int x = -font.width(text) / 2;
+		int y = -font.lineHeight / 2;
 		g.text(font, text, x + 1, y, 0xFF000000, false);
 		g.text(font, text, x - 1, y, 0xFF000000, false);
 		g.text(font, text, x, y + 1, 0xFF000000, false);
@@ -168,15 +214,22 @@ public final class ShieldClient {
 	public static void renderEdgeGlow(GuiGraphicsExtractor g, DeltaTracker delta) {
 		Minecraft mc = Minecraft.getInstance();
 		float left = shownDurability();
-		if (left <= 0f || !mc.options.getCameraType().isFirstPerson()) return;
+		if (left <= 0f || mc.gui.screen() instanceof HudEditorScreen || !mc.options.getCameraType().isFirstPerson()) return;
 		float frac = ShieldAbility.fraction(mc.player);
 		float flash = flash(mc.player, delta.getGameTimeDeltaPartialTick(true));
 		int alpha = Math.round(255 * Mth.clamp(0.14f + 0.12f * frac + 0.35f * flash, 0f, 1f));
+		drawGlow(g, HudLayout.active(), alpha);
+	}
+
+	static void drawGlow(GuiGraphicsExtractor g, HudLayout layout, int alpha) {
 		int edge = (alpha << 24) | EDGE_RGB;
 		int clear = EDGE_RGB; // same colour, zero alpha, so the fade doesn't go grey
 		int w = g.guiWidth();
 		int h = g.guiHeight();
 		int e = Math.max(10, h / 10);
+		Box glow = layout.place(Part.GLOW, w, h, w / 2f, h / 2f, w, h);
+		glow.push(g);
+		g.pose().translate(-w / 2f, -h / 2f);
 
 		g.fillGradient(0, 0, w, e, edge, clear);
 		g.fillGradient(0, h - e, w, h, clear, edge);
@@ -191,6 +244,7 @@ public final class ShieldClient {
 		pose.translate(w - e, h);
 		pose.rotate(-Mth.PI / 2f);
 		g.fillGradient(0, 0, h, e, clear, edge);
+		pose.popMatrix();
 		pose.popMatrix();
 	}
 

@@ -35,8 +35,10 @@ public final class ModNetworking {
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.SpendSkillPoint.TYPE, ModPayloads.SpendSkillPoint.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.ResetSkills.TYPE, ModPayloads.ResetSkills.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.RefundMasteryPoint.TYPE, ModPayloads.RefundMasteryPoint.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.BulkMastery.TYPE, ModPayloads.BulkMastery.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(ModPayloads.BuySkillPoint.TYPE, ModPayloads.BuySkillPoint.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.PowerSync.TYPE, ModPayloads.PowerSync.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.ParryWindow.TYPE, ModPayloads.ParryWindow.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.ConfigSync.TYPE, ModPayloads.ConfigSync.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(ModPayloads.Shot.TYPE, ModPayloads.Shot.CODEC);
 
@@ -74,12 +76,18 @@ public final class ModNetworking {
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.SpendSkillPoint.TYPE, (payload, ctx) -> {
 			SkillNode[] nodes = SkillNode.values();
 			if (payload.node() < 0 || payload.node() >= nodes.length) return;
-			if (payload.mastery()) SkillManager.tryUpgradeMastery(ctx.player(), nodes[payload.node()]);
+			if (payload.mastery()) SkillManager.tryUpgradeMastery(ctx.player(), nodes[payload.node()], false);
 			else SkillManager.tryUpgrade(ctx.player(), nodes[payload.node()]);
 		});
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.RefundMasteryPoint.TYPE, (payload, ctx) -> {
 			SkillNode[] nodes = SkillNode.values();
-			if (payload.node() >= 0 && payload.node() < nodes.length) SkillManager.refundMastery(ctx.player(), nodes[payload.node()]);
+			if (payload.node() >= 0 && payload.node() < nodes.length) SkillManager.refundMastery(ctx.player(), nodes[payload.node()], false);
+		});
+		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.BulkMastery.TYPE, (payload, ctx) -> {
+			SkillNode[] nodes = SkillNode.values();
+			if (payload.node() < 0 || payload.node() >= nodes.length) return;
+			if (payload.refund()) SkillManager.refundMastery(ctx.player(), nodes[payload.node()], true);
+			else SkillManager.tryUpgradeMastery(ctx.player(), nodes[payload.node()], true);
 		});
 		ServerPlayNetworking.registerGlobalReceiver(ModPayloads.BuySkillPoint.TYPE,
 				(payload, ctx) -> {

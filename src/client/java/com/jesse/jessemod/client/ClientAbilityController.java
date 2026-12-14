@@ -44,6 +44,8 @@ public final class ClientAbilityController {
 	private static boolean outlineVisible;
 	private static LivingEntity highlightedMob;
 	private static Entity highlightedProjectile;
+	private static int inventorySlot = -1;
+	private static boolean inventoryMode;
 	private static List<LivingEntity> glowTargets = List.of();
 	private static LivingEntity seizeCandidate;
 	private static boolean seizeReady;
@@ -99,6 +101,16 @@ public final class ClientAbilityController {
 		return seizeReady ? seizeCandidate : null;
 	}
 
+	/** Slot the server would pick on Sneak + Launch, or -1 when unavailable. */
+	public static int inventoryLaunchSlot() {
+		return inventorySlot;
+	}
+
+	/** While adding from inventory the Launch key cannot throw, even if no slot qualifies. */
+	static boolean inventoryMode() {
+		return inventoryMode;
+	}
+
 	public static void onEndTick(Minecraft mc) {
 		LocalPlayer player = mc.player;
 		ClientLevel level = mc.level;
@@ -106,6 +118,8 @@ public final class ClientAbilityController {
 			highlightedBlock = null;
 			highlightedMob = null;
 			highlightedProjectile = null;
+			inventorySlot = -1;
+			inventoryMode = false;
 			glowTargets = List.of();
 			seizeCandidate = null;
 			pendingAddClicks = 0;
@@ -145,8 +159,12 @@ public final class ClientAbilityController {
 		// Sneak turns Launch into "take a block from the hotbar", so nothing in the world is outlined.
 		// Under the shield there's nothing to grab, throw at or seize.
 		boolean shielded = ShieldAbility.restricts(player);
-		boolean canGrabMore = held < Unlocks.maxHeld(player) && canAffordLaunch && !player.isSpectator()
-				&& !mc.options.keyShift.isDown() && !shielded;
+		boolean room = held < Unlocks.maxHeld(player) && !player.isSpectator() && !shielded && player.isAlive();
+		boolean sneaking = mc.options.keyShift.isDown();
+		// Check hotbar item eligibility once per tick, only when a pickup is possible.
+		inventoryMode = room && sneaking && mc.gui.screen() == null && Unlocks.has(player, Unlock.LAUNCH_INVENTORY);
+		inventorySlot = inventoryMode && canAffordLaunch ? LaunchAbility.findInventoryBlockSlot(player) : -1;
+		boolean canGrabMore = room && !sneaking && canAffordLaunch;
 
 		// Priority: a projectile in flight, then a weakened mob in front of you, then blocks.
 		highlightedProjectile = canGrabMore ? LaunchAbility.findProjectile(player) : null;

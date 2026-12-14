@@ -18,6 +18,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.minecraft.client.renderer.entity.NoopRenderer;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.particle.Particle;
 
 import java.util.Collections;
@@ -31,6 +32,7 @@ public class JesseModClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		ModKeyMappings.init();
+		HudLayout.load();
 
 		EntityRenderers.register(ModEntities.LAUNCHED_BLOCK, LaunchedBlockRenderer::new);
 		// Charge rounds are drawn purely with particles (spawned in the entity's client tick).
@@ -43,6 +45,8 @@ public class JesseModClient implements ClientModInitializer {
 		};
 
 		ClientPlayNetworking.registerGlobalReceiver(ModPayloads.PowerSync.TYPE, (payload, context) -> ClientPowerState.apply(payload));
+		ClientPlayNetworking.registerGlobalReceiver(ModPayloads.ParryWindow.TYPE,
+				(payload, context) -> ClientPowerState.applyParry(payload));
 		// Use the server's tunable values while connected; go back to our own file on disconnect.
 		ClientPlayNetworking.registerGlobalReceiver(ModPayloads.ConfigSync.TYPE,
 				(payload, context) -> JesseModConfig.applyFromServer(payload.json()));
@@ -59,12 +63,14 @@ public class JesseModClient implements ClientModInitializer {
 		});
 
 		ClientTickEvents.END_CLIENT_TICK.register(ClientAbilityController::onEndTick);
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> ClientPowerState.tickParry(mc.isPaused()));
 		ClientTickEvents.END_CLIENT_TICK.register(ShieldClient::tick);
 		// Charge-round trails, drawn here rather than in the entity's tick (see clientTrailTick).
 		ClientEntityEvents.ENTITY_LOAD.register((entity, level) -> {
 			if (entity instanceof ChargeRoundEntity round) CHARGE_ROUNDS.add(round);
 		});
 		ClientEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
+			if (entity instanceof LocalPlayer) ClientPowerState.clearParry();
 			if (entity instanceof ChargeRoundEntity round) CHARGE_ROUNDS.remove(round);
 		});
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
@@ -78,7 +84,7 @@ public class JesseModClient implements ClientModInitializer {
 			}
 		});
 		HudElementRegistry.attachElementAfter(VanillaHudElements.HOTBAR, JesseMod.id("powers"), PowerHud::render);
-		// While the shield is up it takes over the XP bar (durability) and the level number.
+		// Suppress only the vanilla slots still occupied by the shield HUD.
 		HudElementRegistry.replaceElement(VanillaHudElements.INFO_BAR, ShieldClient::wrapInfoBar);
 		HudElementRegistry.replaceElement(VanillaHudElements.EXPERIENCE_LEVEL, ShieldClient::wrapExperienceLevel);
 		HudElementRegistry.attachElementAfter(VanillaHudElements.MISC_OVERLAYS, JesseMod.id("shield_edge"), ShieldClient::renderEdgeGlow);

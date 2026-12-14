@@ -8,6 +8,10 @@ import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.client.ClientAbilityController;
 import com.jesse.jessemod.client.ClientFormWheel;
 import com.jesse.jessemod.client.ClientLevitation;
+import com.jesse.jessemod.client.ClientPowerState;
+import com.jesse.jessemod.client.HudEditorScreen;
+import com.jesse.jessemod.client.HudLayout;
+import com.jesse.jessemod.client.HudRegressionChecks;
 import com.jesse.jessemod.client.ModKeyMappings;
 import com.jesse.jessemod.client.SkillTreeScreen;
 import com.jesse.jessemod.client.config.JesseModConfigScreen;
@@ -40,8 +44,15 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.CameraType;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.WinScreen;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -58,6 +69,7 @@ import net.minecraft.world.entity.monster.zombie.Husk;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -111,6 +123,8 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		tests.put("slam", this::testSlamAccuracy);
 		tests.put("soulbound", this::testSoulbound); // late: it dies and respawns
 		tests.put("hud", this::testHudScreens);
+		tests.put("hudeditor", this::testHudEditor);
+		tests.put("parrytransfer", this::testParryTransfer);
 		return tests;
 	}
 
@@ -118,7 +132,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 	private static final Map<String, List<String>> GROUPS = Map.of(
 			"skills", List.of("locks", "skilltree", "buypoints", "mastery"),
 			"weapon", List.of("firing", "formwheel", "formdamage", "headshots"),
-			"abilities", List.of("launch", "seize", "evade", "evadestep", "shield", "levitate", "levitatewater", "slam"));
+			"abilities", List.of("launch", "seize", "evade", "evadestep", "shield", "levitate", "levitatewater", "slam", "parrytransfer"));
 
 	/** The tests named by {@code -Ptests=...}, or all of them; unknown names fail before the world loads. */
 	private Set<String> selectedTests(Set<String> known) {
@@ -142,6 +156,8 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		Set<String> selected = selectedTests(tests.keySet());
 		System.out.println("[jessemod] running gametests: " + tests.keySet().stream().filter(selected::contains).toList());
 
+		// Reset the isolated test profile even after an interrupted editor run, before any screenshots.
+		ctx.runOnClient(mc -> check(new HudLayout().save(), "initialize test HUD defaults"));
 		try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
 			server = world.getServer();
 			// Keep the test window silent: master volume at 0%.
@@ -216,7 +232,154 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		server.runCommand("bossbar remove jessemod:test");
 	}
 
+	/** Exercise the real draft, drag, scale, save, reload, reset and discard paths in the isolated test profile. */
+	private void testHudEditor(ClientGameTestContext ctx) {
+		try {
+			ctx.runOnClient(mc -> HudRegressionChecks.savedPositions());
+			ctx.runOnClient(HudRegressionChecks::promptClearance);
+			ctx.runOnClient(HudRegressionChecks::previewEnergy);
+			ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
+			ctx.waitForScreen(SkillTreeScreen.class);
+			ctx.clickScreenButton("screen.jessemod.hud.edit");
+			ctx.waitForScreen(HudEditorScreen.class);
+			testEditorSelection(ctx);
+			ctx.clickScreenButton("screen.jessemod.hud.all");
+			ctx.waitTicks(3);
+			ctx.takeScreenshot("jessemod_hud_editor");
+			ctx.runOnClient(mc -> {
+				HudEditorScreen editor = (HudEditorScreen) mc.gui.screen();
+				double x = editor.width / 2.0;
+				MouseButtonInfo left = new MouseButtonInfo(0, 0);
+				MouseButtonEvent start = new MouseButtonEvent(x, 7.5, left);
+				MouseButtonEvent end = new MouseButtonEvent(x, editor.height * 0.25, left);
+				check(editor.mouseClicked(start, false), "energy bar should be draggable");
+				editor.mouseDragged(end, 0, end.y() - start.y());
+				editor.mouseReleased(end);
+				editor.mouseScrolled(x, end.y(), 0, 1);
+			});
+			ctx.waitTicks(2);
+			ctx.takeScreenshot("jessemod_hud_editor_moved");
+			ctx.runOnClient(mc -> {
+				HudEditorScreen editor = (HudEditorScreen) mc.gui.screen();
+				double x = (editor.width - 15) / 2 + 7.5;
+				double y = (editor.height - 15) / 2 + 7.5;
+				// All three share their centre. A click on the upper band must select parry alone.
+				MouseButtonEvent click = new MouseButtonEvent(x, y - 17, new MouseButtonInfo(0, 0));
+				check(editor.mouseClicked(click, false), "parry arc should be selectable");
+				editor.mouseReleased(click);
+				editor.mouseScrolled(x, y, 0, -1);
+			});
+			ctx.clickScreenButton("screen.jessemod.hud.save");
+			ctx.waitForScreen(SkillTreeScreen.class);
+			ctx.runOnClient(mc -> {
+				HudLayout.load();
+				var energy = HudLayout.active().get(HudLayout.Part.ENERGY);
+				check(HudLayout.active().get(HudLayout.Part.PARRY).percent() == 95
+								&& HudLayout.active().get(HudLayout.Part.AMMO).percent() == 100
+								&& HudLayout.active().get(HudLayout.Part.CHARGE).percent() == 100,
+						"parry, ammo and charge should have independent hit tests and scales");
+				check(energy.y() != null && near(energy.y(), 0.25f) && energy.percent() == 105,
+						"drag and wheel scale should survive reload, " + energy);
+				HudLayout draft = HudLayout.active().copy();
+				for (HudLayout.Part part : HudLayout.Part.values()) {
+					draft.set(part, new HudLayout.Placement(2f, -1f, 400));
+					var box = draft.place(part, 320, 240, 100, 100, 182, 20);
+					check(near(box.x() + box.width() / 2, 320) && near(box.y() - box.height() / 2, 0),
+							"large " + part + " should fit the viewport");
+				}
+			});
+			ctx.clickScreenButton("screen.jessemod.hud.edit");
+			ctx.clickScreenButton("screen.jessemod.hud.reset");
+			ctx.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+			ctx.waitForScreen(SkillTreeScreen.class);
+			check(ctx.computeOnClient(mc -> HudLayout.active().get(HudLayout.Part.ENERGY).percent()) == 105, "Esc should discard the reset");
+			ctx.setScreen(() -> null);
+			ctx.waitTicks(3);
+			ctx.takeScreenshot("jessemod_hud_custom");
+			ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
+			ctx.waitForScreen(SkillTreeScreen.class);
+			ctx.clickScreenButton("screen.jessemod.hud.edit");
+			ctx.clickScreenButton("screen.jessemod.hud.all");
+			for (var part : HudLayout.Part.values()) {
+				ctx.runOnClient(mc -> {
+					var editor = mc.gui.screen();
+					if (part != HudLayout.Part.ENERGY) editor.charTyped(new CharacterEvent(']'));
+					editor.charTyped(new CharacterEvent('-'));
+				});
+				ctx.waitTicks(2);
+				if (part == HudLayout.Part.WHEEL || part == HudLayout.Part.GLOW) {
+					ctx.takeScreenshot("jessemod_editor_" + part.name().toLowerCase(Locale.ROOT));
+				}
+			}
+			ctx.clickScreenButton("screen.jessemod.hud.save");
+			ctx.waitForScreen(SkillTreeScreen.class);
+			ctx.runOnClient(mc -> {
+				HudLayout.load();
+				for (var part : HudLayout.Part.values()) {
+					check(HudLayout.active().get(part).percent() == 95, "each HUD element should scale independently: " + part);
+				}
+			});
+			ctx.setScreen(() -> null);
+		} finally {
+			// save() logs I/O failures. Do not replace the original assertion with a cleanup assertion.
+			ctx.runOnClient(mc -> new HudLayout().save());
+		}
+	}
+
 	// ---- Setup / helpers ------------------------------------------------------
+
+	private static void clickWithJitter(HudEditorScreen editor, double x, double y) {
+		MouseButtonInfo left = new MouseButtonInfo(0, 0);
+		var down = new MouseButtonEvent(x, y, left);
+		var up = new MouseButtonEvent(x + 0.75, y + 0.25, left);
+		check(editor.mouseClicked(down, false), "no HUD element at " + x + ", " + y);
+		editor.mouseDragged(up, 0.75, 0.25);
+		editor.mouseReleased(up);
+	}
+
+	private void testEditorSelection(ClientGameTestContext ctx) {
+		ctx.runOnClient(mc -> mc.gui.screen().charTyped(new CharacterEvent('['))); // energy -> full-screen glow
+		ctx.waitTicks(2);
+		ctx.runOnClient(mc -> {
+			var editor = (HudEditorScreen) mc.gui.screen();
+			clickWithJitter(editor, editor.width / 2.0, 7.5);
+			// On QWERTZ this physical key types '+'. Only the typed character should be handled.
+			editor.keyPressed(new KeyEvent(GLFW.GLFW_KEY_RIGHT_BRACKET, 0, 0));
+			editor.charTyped(new CharacterEvent('+'));
+			for (int i = 0; i < 4; i++) editor.charTyped(new CharacterEvent('[')); // energy -> wheel
+		});
+		ctx.waitTicks(2);
+		ctx.runOnClient(mc -> {
+			var editor = (HudEditorScreen) mc.gui.screen();
+			clickWithJitter(editor, editor.width / 2.0, editor.height / 2.0 - 17);
+			editor.charTyped(new CharacterEvent('-'));
+			clickWithJitter(editor, editor.width / 2.0, editor.height - 29);
+			editor.charTyped(new CharacterEvent('='));
+		});
+		ctx.clickScreenButton("screen.jessemod.hud.save");
+		ctx.waitForScreen(SkillTreeScreen.class);
+		ctx.runOnClient(mc -> {
+			HudLayout.load();
+			HudLayout layout = HudLayout.active();
+			var energy = layout.get(HudLayout.Part.ENERGY);
+			check(energy.x() == null && energy.y() == null && energy.percent() == 105,
+					"glow must allow selecting the energy bar and jitter must not pin it: " + energy);
+			check(layout.get(HudLayout.Part.PARRY).percent() == 95, "wheel centre must allow picking parry");
+			check(layout.get(HudLayout.Part.DURABILITY).percent() == 105, "digits win the overlap with the shield bar");
+		});
+		ctx.clickScreenButton("screen.jessemod.hud.edit");
+		ctx.runOnClient(mc -> {
+			for (int i = 0; i < 20; i++) mc.gui.screen().charTyped(new CharacterEvent('+'));
+		});
+		ctx.waitTicks(2);
+		ctx.runOnClient(mc -> {
+			var editor = (HudEditorScreen) mc.gui.screen();
+			int w = editor.width, h = editor.height;
+			editor.resize(320, 240);
+			editor.keyPressed(new KeyEvent(GLFW.GLFW_KEY_RIGHT, 0, 0)); // before the first new frame
+			editor.resize(w, h);
+		});
+	}
 
 	private void setUpArena() {
 		server.runCommand("gamemode survival @a");
@@ -565,10 +728,37 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(SkillNode.CORE_ENERGY.ordinal(), true)));
 		ctx.waitTicks(3);
 		check(skills().mastery(SkillNode.CORE_ENERGY) == 0 && skills().masteryPoints() == 5, "mastery should stay shut until the tree is maxed, " + skills());
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.BulkMastery(SkillNode.CORE_ENERGY.ordinal(), false)));
+		ctx.waitTicks(3);
+		check(skills().masterySpent() == 0 && skills().masteryPoints() == 5, "bulk must respect locked mastery");
+
+		// Creative opens mastery even with unspent regular points and an incomplete tree.
+		server.runCommand("gamemode creative @a");
+		SkillData creative = skills().withLevel(SkillNode.CORE_SPEED, 3).withPoints(2);
+		server.runOnServer(s -> SkillManager.set(player(s), creative));
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
+		ctx.waitForScreen(SkillTreeScreen.class);
+		check(ctx.computeOnClient(mc -> mc.player.isCreative() && SkillTree.data(mc.player).canUpgrade(SkillNode.CORE_HEALTH)),
+				"creative test must allow a regular Vitality upgrade");
+		shiftClickVitality(ctx, 0);
+		check(skills().equals(creative), "Shift-click on an available ordinary level must spend neither currency");
+		ctx.setScreen(() -> null);
+		server.runCommand("gamemode survival @a");
 
 		server.runCommand("jessemod skills max @a");
 		ctx.waitTicks(3);
 		check(skills().masteryPoints() == 5, "maxing the tree should keep mastery points, " + skills());
+		ctx.runOnClient(mc -> {
+			ClientPlayNetworking.send(new ModPayloads.BulkMastery(-1, false));
+			ClientPlayNetworking.send(new ModPayloads.BulkMastery(SkillNode.LAUNCH_MASTERY.ordinal(), false));
+			ClientPlayNetworking.send(new ModPayloads.BulkMastery(SkillNode.CORE_ENERGY.ordinal(), false));
+		});
+		ctx.waitTicks(3);
+		check(skills().mastery(SkillNode.CORE_ENERGY) == 5 && skills().masteryPoints() == 0, "fill should stop at the available balance");
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.BulkMastery(SkillNode.CORE_ENERGY.ordinal(), true)));
+		ctx.waitTicks(3);
+		check(skills().masterySpent() == 0 && skills().masteryPoints() == 5, "bulk refund should conserve points");
 		for (int i = 0; i < 2; i++) {
 			ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(SkillNode.CORE_ENERGY.ordinal(), true)));
 			ctx.waitTicks(3);
@@ -588,6 +778,14 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
 		ctx.waitTicks(5);
 		ctx.takeScreenshot("jessemod_skill_tree_mastery");
+		ctx.clickScreenButton("screen.jessemod.hud.edit");
+		ctx.waitForScreen(HudEditorScreen.class);
+		ctx.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		ctx.waitForScreen(SkillTreeScreen.class);
+		check(ctx.computeOnClient(mc -> mc.gui.screen().children().stream().anyMatch(child ->
+				child instanceof Button button && button.getMessage().getString().equals(
+						Component.translatable("screen.jessemod.skill_tree.buy_mastery", SkillTree.MASTERY_XP_PER_POINT).getString()))),
+				"returning from Edit HUD should keep the mastery price on the Buy button");
 		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
 		ctx.waitTicks(3);
 
@@ -648,6 +846,15 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(3);
 		check(skills().masterySpent() == 0 && skills().masteryPoints() == total, "reset should give mastery points back, " + skills());
 		check(skills().isTreeMaxed() && skills().points() == 0, "reset on a maxed tree should keep every level, " + skills());
+		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
+		ctx.waitForScreen(SkillTreeScreen.class);
+		ctx.waitTicks(3);
+		shiftClickVitality(ctx, 0);
+		check(skills().mastery(SkillNode.CORE_HEALTH) == 10 && skills().masteryPoints() == total - 10,
+				"Shift-click must stop at Vitality's cap, " + skills());
+		shiftClickVitality(ctx, 1);
+		check(skills().masterySpent() == 0 && skills().masteryPoints() == total, "Shift-right-click should refund the node");
+		ctx.setScreen(() -> null);
 		// On a tree that isn't maxed, it resets everything.
 		server.runCommand("jessemod skills mastery set @a core_energy 2");
 		server.runCommand("jessemod skills set @a core_energy 2");
@@ -665,6 +872,17 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 	}
 
 	// ---- Skill tree -------------------------------------------------------------
+
+	private void shiftClickVitality(ClientGameTestContext ctx, int button) {
+		ctx.runOnClient(mc -> {
+			SkillTreeScreen tree = (SkillTreeScreen) mc.gui.screen();
+			// Core node 4 sits 104 tree units above the centre in the height-limited test window.
+			double y = (tree.height + 12) / 2 - 104 * Math.min(1.0, (tree.height - 76) / 350.0);
+			MouseButtonInfo info = new MouseButtonInfo(button, GLFW.GLFW_MOD_SHIFT);
+			check(tree.mouseClicked(new MouseButtonEvent(tree.width / 2, y, info), false), "Vitality should accept a click");
+		});
+		ctx.waitTicks(3);
+	}
 
 	private SkillData skills() {
 		return server.computeOnServer(s -> SkillTree.data(player(s)));
@@ -1173,6 +1391,22 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		check(server.computeOnServer(s -> player(s).getInventory().getSelectedSlot() == 2), "hotbar 3 should be selected");
 		check(server.computeOnServer(s -> LaunchAbility.findInventoryBlockSlot(player(s)) == 4),
 				"with blocks on both sides, the nearest one to the right of the weapon (hotbar 5) should be used");
+		check(ctx.computeOnClient(mc -> ClientAbilityController.inventoryLaunchSlot()) == -1, "no inventory preview without sneak");
+		ctx.getInput().holdKey(options -> options.keyShift);
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.inventoryLaunchSlot()) == 4, "preview should predict the server's dirt slot");
+		ctx.runOnClient(HudRegressionChecks::emptyInventorySlot);
+		ctx.takeScreenshot("jessemod_inventory_preview");
+		server.runOnServer(s -> {
+			PowerState state = PowerManager.get(player(s));
+			state.energy = 0;
+			state.energyRegenDelay = 6;
+		});
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.inventoryLaunchSlot()) == -1, "no preview without enough energy");
+		refill();
+		ctx.waitTicks(3);
+		ctx.getInput().releaseKey(options -> options.keyShift);
 
 		sneakLaunch(ctx);
 		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isFromInventory()
@@ -1237,6 +1471,11 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(3);
 		check(server.computeOnServer(s -> LaunchAbility.findInventoryBlockSlot(player(s)) == Inventory.SLOT_OFFHAND),
 				"Sneak + Launch should pick the offhand arrows");
+		ctx.getInput().holdKey(options -> options.keyShift);
+		ctx.waitTicks(2);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.inventoryLaunchSlot()) == Inventory.SLOT_OFFHAND, "preview should show offhand arrows");
+		ctx.takeScreenshot("jessemod_inventory_offhand");
+		ctx.getInput().releaseKey(options -> options.keyShift);
 		sneakLaunch(ctx);
 		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isProjectile()),
 				"Sneak + Launch should hold an arrow from the inventory");
@@ -1561,6 +1800,8 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		Vec3 a3 = server.computeOnServer(s -> player(s).position());
 		check(Math.hypot(a3.x - b3.x, a3.z - b3.z) < 0.5, "Sneak + Evade should parry, not dash");
 		check(server.computeOnServer(s -> PowerManager.get(player(s)).parryTicks > 0), "Sneak + Evade should start a parry");
+		check(ctx.computeOnClient(mc -> ClientPowerState.parryFraction(mc.player, 0) > 0 && !ClientPowerState.parryLanded),
+				"an accepted parry should display an active window");
 		check(Math.abs(energy() - (PowerConfig.MAX_ENERGY - half)) < 0.01f, "starting a parry should cost half an Evade, energy " + energy());
 		spawnZombie(a3.add(0, 0, -1.5));
 		int arrowId = server.computeOnServer(s -> {
@@ -1580,27 +1821,56 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		});
 		check(Math.abs(energy() - (PowerConfig.MAX_ENERGY - 2 * half)) < 0.01f,
 				"a successful parry should cost a full Evade in total, energy " + energy());
-		ctx.waitTicks(4);
+		ctx.waitTicks(2);
+		ctx.takeScreenshot("jessemod_parry_blocked");
+		ctx.waitTicks(2);
 		double arrowVz = server.computeOnServer(s -> {
 			var arrow = player(s).level().getEntity(arrowId);
 			return arrow == null ? 0.0 : arrow.getDeltaMovement().z;
 		});
 		// Full speed: vanilla's own bounce (when a hit is merely cancelled) is only ~0.15 blocks/tick.
 		check(arrowVz < -1.0, "a parried arrow should fly straight back north at full speed, its z velocity " + arrowVz);
+		check(ctx.computeOnClient(mc -> ClientPowerState.parryLanded), "the first block should reach the parry indicator");
 		check(server.computeOnServer(s -> player(s).level().getEntity(arrowId) instanceof Arrow arrow && arrow.getOwner() == player(s)),
 				"a parried arrow should become the parrying player's, so it hurts whoever it hits back");
 		check(Math.abs(energy() - (PowerConfig.MAX_ENERGY - 2 * half)) < 0.01f,
 				"blocking twice in one parry should not charge again, energy " + energy());
 		ctx.waitTicks(10);
 		check(server.computeOnServer(s -> PowerManager.get(player(s)).parryTicks == 0), "the parry window should end");
+		check(ctx.computeOnClient(mc -> ClientPowerState.parryFraction(mc.player, 0)) == 0f, "the parry indicator should expire");
 		server.runCommand("kill @e[type=minecraft:arrow]");
 
 		// A parry that blocks nothing costs only the first half.
 		ctx.waitTicks(10);
 		refill();
 		parry(ctx);
+		ctx.takeScreenshot("jessemod_parry_window");
 		ctx.waitTicks(PowerConfig.PARRY_WINDOW_TICKS + 2); // regen hasn't restarted yet (1.5 s delay)
 		check(Math.abs(energy() - (PowerConfig.MAX_ENERGY - half)) < 0.01f, "a missed parry should cost half an Evade, energy " + energy());
+
+		// Refused input never starts the indicator. A longer window must still end immediately on revocation.
+		server.runOnServer(s -> PowerManager.get(player(s)).evadeCooldown = 10);
+		parry(ctx);
+		check(ctx.computeOnClient(mc -> ClientPowerState.parryFraction(mc.player, 0)) == 0f, "no indicator for a refused parry");
+		ctx.waitTicks(12);
+		refill();
+		SkillData beforeParry = skills();
+		int window = PowerConfig.PARRY_WINDOW_TICKS;
+		try {
+			server.runOnServer(s -> PowerConfig.PARRY_WINDOW_TICKS = 30);
+			parry(ctx);
+			ctx.waitTicks(10);
+			float remaining = ctx.computeOnClient(mc -> ClientPowerState.parryFraction(mc.player, 0));
+			check(remaining > 0.4f && remaining < 0.8f, "indicator should follow the configured duration, got " + remaining);
+			server.runCommand("jessemod skills set @a defensive_mastery 0");
+			ctx.waitTicks(3);
+			check(ctx.computeOnClient(mc -> ClientPowerState.parryFraction(mc.player, 0)) == 0f, "revocation should cancel the arc");
+		} finally {
+			server.runOnServer(s -> {
+				PowerConfig.PARRY_WINDOW_TICKS = window;
+				SkillManager.set(player(s), beforeParry);
+			});
+		}
 
 		// Looking down without Sneak is a normal dash now.
 		ctx.waitTicks(20);
@@ -1623,6 +1893,80 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.getInput().pressKey(ModKeyMappings.EVADE);
 		ctx.waitTicks(2);
 		ctx.getInput().releaseKey(options -> options.keyShift);
+	}
+
+	/** Check ordinary transfers and the alive respawn triggered by leaving the End. */
+	private void testParryTransfer(ClientGameTestContext ctx) {
+		int previous = PowerConfig.PARRY_WINDOW_TICKS;
+		server.runCommand("gamemode creative @a");
+		try {
+			server.runOnServer(s -> {
+				PowerConfig.PARRY_WINDOW_TICKS = 200;
+				PowerManager.get(player(s)).evadeCooldown = 0;
+			});
+			ctx.waitTicks(4);
+			ctx.runOnClient(HudRegressionChecks::parryClock);
+			parry(ctx);
+			ctx.waitTicks(24);
+			server.runCommand("execute in minecraft:the_nether run tp @a 0 160 0");
+			ctx.waitFor(mc -> mc.player != null && mc.player.level().dimension() == Level.NETHER, 150);
+			checkTransferredParry(ctx, false);
+
+			// Simulate a first block on the server before the return trip.
+			server.runOnServer(s -> {
+				PowerState state = PowerManager.get(player(s));
+				state.parryLanded = true;
+				EvadeAbility.syncParry(player(s), state);
+			});
+			ctx.waitTicks(4);
+			server.runCommand("execute in minecraft:overworld run tp @a " + base.getX() + " " + base.getY() + " " + base.getZ());
+			ctx.waitFor(mc -> mc.player != null && mc.player.level().dimension() == Level.OVERWORLD, 150);
+			checkTransferredParry(ctx, true);
+
+			// Enter the End first, then start a fresh, unblocked parry and take the credits/respawn path.
+			server.runOnServer(s -> PowerManager.get(player(s)).parryTicks = 0);
+			server.runCommand("execute in minecraft:the_end run tp @a 0 160 0");
+			ctx.waitFor(mc -> mc.player != null && mc.player.level().dimension() == Level.END, 300);
+			waitForClientLoad(ctx);
+			ctx.waitFor(mc -> mc.gui.screen() == null, 300);
+			// Start on the server so loading-screen key suppression cannot skip the precondition.
+			server.runOnServer(s -> EvadeAbility.tryEvade(player(s), 0, 0, true));
+			ctx.waitTicks(40);
+			check(server.computeOnServer(s -> EvadeAbility.isParrying(player(s))), "parry must be active before leaving the End");
+			check(ctx.computeOnClient(mc -> ClientPowerState.parryFraction(mc.player, 0)) > 0, "missing parry before credits");
+			server.runOnServer(s -> player(s).showEndCredits());
+			ctx.waitForScreen(WinScreen.class);
+			ctx.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+			ctx.waitFor(mc -> mc.player != null && mc.player.level().dimension() == Level.OVERWORLD, 300);
+			checkTransferredParry(ctx, false);
+		} finally {
+			server.runOnServer(s -> {
+				PowerConfig.PARRY_WINDOW_TICKS = previous;
+				PowerState state = PowerManager.get(player(s));
+				state.parryTicks = 0;
+				state.parryLanded = false;
+				EvadeAbility.syncParry(player(s), state);
+			});
+			server.runCommand("gamemode survival @a");
+		}
+	}
+
+	private void waitForClientLoad(ClientGameTestContext ctx) {
+		for (int i = 0; i < 300; i++) {
+			if (server.computeOnServer(s -> player(s).connection.hasClientLoaded())) return;
+			ctx.waitTick();
+		}
+		throw new AssertionError("[jessemod] timed out waiting for the destination to load");
+	}
+
+	private void checkTransferredParry(ClientGameTestContext ctx, boolean landed) {
+		waitForClientLoad(ctx);
+		ctx.waitTicks(2);
+		float expected = server.computeOnServer(s -> PowerManager.get(player(s)).parryTicks / (float) PowerConfig.PARRY_WINDOW_TICKS);
+		float shown = ctx.computeOnClient(mc -> ClientPowerState.parryFraction(mc.player, 0));
+		check(expected > 0 && shown > 0 && Math.abs(expected - shown) < 0.05f,
+				"parry should keep its remaining fraction after transfer, expected " + expected + " shown " + shown);
+		check(ctx.computeOnClient(mc -> ClientPowerState.parryLanded) == landed, "transfer should preserve parry colour");
 	}
 
 	private float energy() {
@@ -1687,6 +2031,28 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 	private float shieldLeft() {
 		return server.computeOnServer(s -> ShieldAbility.durability(player(s)));
+	}
+
+	private void checkShieldPlacement(ClientGameTestContext ctx) {
+		server.runCommand("xp add @a 10 levels");
+		try {
+			ctx.waitTicks(3);
+			ctx.runOnClient(mc -> {
+				HudLayout layout = HudLayout.active();
+				HudRegressionChecks.vanillaBars(mc, false, false);
+				layout.set(HudLayout.Part.DURABILITY, new HudLayout.Placement(0.25f, 0.2f, 100));
+				HudRegressionChecks.vanillaBars(mc, false, true);
+				layout.set(HudLayout.Part.SHIELD, new HudLayout.Placement(0.3f, 0.25f, 100));
+				HudRegressionChecks.vanillaBars(mc, true, true);
+				layout.set(HudLayout.Part.DURABILITY, new HudLayout.Placement(null, null, 100));
+				HudRegressionChecks.vanillaBars(mc, true, true);
+			});
+			ctx.waitTicks(2);
+			ctx.takeScreenshot("jessemod_moved_shield_with_xp");
+		} finally {
+			server.runCommand("xp add @a -10 levels");
+			ctx.runOnClient(mc -> HudLayout.load());
+		}
 	}
 
 	/** Durability a fresh shield gets from the player's Shield skill. */
@@ -1761,6 +2127,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(3);
 		check(near(clientShieldLeft(ctx), max - 8f), "the client should see the durability drop, saw " + clientShieldLeft(ctx));
 		ctx.takeScreenshot("jessemod_shield_hud"); // durability on the XP bar, in place of the level
+		checkShieldPlacement(ctx);
 		ctx.runOnClient(mc -> mc.options.setCameraType(CameraType.THIRD_PERSON_FRONT));
 		ctx.waitTicks(3);
 		ctx.takeScreenshot("jessemod_shield_bubble");

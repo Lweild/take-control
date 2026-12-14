@@ -93,8 +93,8 @@ public final class SkillManager {
 				SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.8f, 0.7f);
 	}
 
-	/** The player puts one mastery point into {@code node} (skill tree screen, once the tree is maxed). */
-	public static void tryUpgradeMastery(ServerPlayer player, SkillNode node) {
+	/** Spend one point or fill this node, capped by the current balance. */
+	public static void tryUpgradeMastery(ServerPlayer player, SkillNode node, boolean bulk) {
 		SkillData data = SkillTree.data(player);
 		if (!data.canUpgradeMastery(node, SkillTree.masteryOpen(player))) {
 			String reason = SkillTree.masteryCap(node) <= 0 ? "message.jessemod.mastery_none"
@@ -104,16 +104,16 @@ public final class SkillManager {
 			player.sendOverlayMessage(Component.translatable(reason, node.displayName()).withStyle(ChatFormatting.RED));
 			return;
 		}
-		set(player, data.upgradeMastery(node));
+		set(player, data.upgradeMastery(node, bulk));
 		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
 				SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.6f, 1.8f);
 	}
 
-	/** The player takes one mastery point back out of {@code node} (skill tree screen, right-click). */
-	public static void refundMastery(ServerPlayer player, SkillNode node) {
+	/** Refund one point or the entire node in one attachment update. */
+	public static void refundMastery(ServerPlayer player, SkillNode node, boolean bulk) {
 		SkillData data = SkillTree.data(player);
 		if (data.mastery(node) <= 0) return;
-		set(player, data.refundMastery(node));
+		set(player, data.refundMastery(node, bulk));
 		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
 				SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.6f, 0.5f);
 	}

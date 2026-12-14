@@ -30,7 +30,8 @@ export JAVA_HOME="$HOME/.jdks/temurin-25.0.5.1"
   server state. Run only the relevant tests with `-Ptests=` (comma-separated, any order; the full run is
   ~2 min, one test ~40 s): `./gradlew runClientGameTest -Ptests=launch,shield`. Names: `locks`, `skilltree`,
   `buypoints`, `mastery`, `firing`, `formwheel`, `formdamage`, `headshots`, `launch`, `seize`, `evade`,
-  `evadestep`, `shield`, `levitate`, `levitatewater`, `slam`, `soulbound`, `hud`; groups: `skills`, `weapon`, `abilities`. Each test starts from
+  `evadestep`, `shield`, `levitate`, `levitatewater`, `slam`, `soulbound`, `hud`, `hudeditor`, `parrytransfer`.
+  Groups are `skills`, `weapon` and `abilities`. Each test starts from
   `resetBetweenTests` (cleared arena, full bars, Grip, facing north) and the non-skill tests get `giveTestKit`
   first, so a test must not rely on what an earlier one left behind. New tests go in `tests()`.
   On failure, read the `AssertionError` line and `build/run/clientGameTest/crash-reports/`; screenshots
@@ -64,9 +65,21 @@ Gotchas already hit:
 Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server), `src/client`, `src/gametest`.
 
 **Authority split (the key idea).** Minecraft's client owns local player movement, so:
-- Clients send only *intent* packets (`network/ModPayloads`: Trigger, SwitchForm, LaunchGrab/LaunchThrow/CancelLaunch,
-  Seize, Evade, Levitate phase). The server re-validates range, energy, ammo, line of sight and does all damage/world changes.
-- The server sends one `PowerSync` (ammo, energy, overheated, held count) only when values change, and one `Shot` per hitscan shot.
+- Clients send intent packets through `network/ModPayloads`, including Trigger, SwitchForm,
+  LaunchGrab/LaunchThrow/CancelLaunch, Seize, Evade, Levitate phase and BulkMastery.
+  The server re-validates eligibility and costs, including range, energy, ammo and line of sight,
+  and handles damage, world changes and skill transactions.
+- The server sends `PowerSync` (ammo, energy, overheated, held count) on change, `Shot` per hitscan shot
+  and `ConfigSync` on join. Owner-only `ParryWindow` carries remaining ticks and whether a block landed.
+  Send it on start, first block, cancellation and active transfers. The level-change hook handles
+  cross-level respawns, including End exits. The client counts unpaused client ticks independently
+  of the local player so chunk loading cannot stall the arc.
+- **HUD layout.** The skill tree opens `HudEditorScreen`. It edits a draft of `HudLayout` and saves to
+  `config/jessemod-hud.json` on this client only. Keep it out of `ConfigSync`. The preview shares the live
+  renderers and placement rules. Null positions are automatic. Moved widgets use their saved GUI and
+  box dimensions to preserve the outer margin near edges and scale proportionally in the interior.
+  Old fractional positions remain readable. Measure the entire automatic prompt stack for clearance.
+  Shield and durability suppress only the vanilla bar and level slots they still occupy.
 - **Evade:** server sets player velocity each tick with `hurtMarked = true` (sends it to the client). A tap covers
   `PowerConfig.EVADE_TAP_DISTANCE`; while the key is held the server tops the dash up a step a tick (`EvadeAbility.extendDash`,
   out of `PowerState.dashExtra`) up to `SkillTree.evadeDistance`, until the client's `EvadeRelease` packet. Cost is flat. A dash tick blocked by a ledge less than
@@ -198,6 +211,8 @@ uses its real mastery, not a maxed one). Points: `SkillManager.buyMasteryPoint` 
 kills). The `SpendSkillPoint` / `BuySkillPoint` payloads carry a `mastery` flag; reset refunds mastery into points,
 but on a maxed tree the screen's reset (`SkillManager.reset`) refunds only mastery (`SkillData.resetMastery`; the
 command still resets everything). Right-click on a node sends `RefundMasteryPoint` (`SkillManager.refundMastery`).
+Shift-click and Shift-right-click send the serverbound `BulkMastery` fill/refund request. The server checks the
+node and balance and applies one change through `SkillManager.set`. Never fall through to regular spending on Shift.
 Points can be bought with XP: `SkillManager.buyPoint` (`BuySkillPoint` payload, the screen's Buy button)
 takes `SkillTree.XP_PER_POINT` (160, the XP of levels 0-10) off with `giveExperiencePoints(-n)`, so it costs
 points, not levels. `SkillTree.totalXp` derives the player's XP from level + bar (vanilla's `totalExperience`

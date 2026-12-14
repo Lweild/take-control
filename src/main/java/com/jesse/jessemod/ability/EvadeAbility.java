@@ -1,11 +1,14 @@
 package com.jesse.jessemod.ability;
 
+import com.jesse.jessemod.network.ModPayloads;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.PowerManager;
 import com.jesse.jessemod.power.PowerState;
 import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
+import com.jesse.jessemod.registry.ModAttachments;
 import com.jesse.jessemod.skill.SkillTree;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -97,6 +100,7 @@ public final class EvadeAbility {
 		giveAmmoBack(player, state);
 		state.parryTicks = PowerConfig.PARRY_WINDOW_TICKS;
 		state.parryLanded = false;
+		syncParry(player, state);
 		state.evadeCooldown = PowerConfig.EVADE_COOLDOWN;
 		ServerLevel level = player.level();
 		level.sendParticles(ParticleTypes.ENCHANTED_HIT, player.getX(), player.getY() + 1.0, player.getZ(),
@@ -110,6 +114,19 @@ public final class EvadeAbility {
 
 	public static boolean isParrying(ServerPlayer player) {
 		return PowerManager.get(player).parryTicks > 0;
+	}
+
+	/** Changing dimensions can replace the local player (and its tick clock) mid-window. */
+	public static void resyncActiveParry(ServerPlayer player) {
+		PowerState state = player.getAttached(ModAttachments.POWER_STATE);
+		if (state != null && state.parryTicks > 0) syncParry(player, state);
+	}
+
+	/** The owner animates the countdown between events, with no per-tick packets. */
+	public static void syncParry(ServerPlayer player, PowerState state) {
+		if (ServerPlayNetworking.canSend(player, ModPayloads.ParryWindow.TYPE)) {
+			ServerPlayNetworking.send(player, new ModPayloads.ParryWindow(state.parryTicks, state.parryLanded));
+		}
 	}
 
 	/**
@@ -177,6 +194,7 @@ public final class EvadeAbility {
 		PowerState state = PowerManager.get(player);
 		if (!state.parryLanded) {
 			state.parryLanded = true;
+			syncParry(player, state);
 			if (!player.isCreative()) {
 				state.energy = Math.max(0f, state.energy - SkillTree.evadeCost(player) * 0.5f);
 				state.energyRegenDelay = PowerConfig.ENERGY_REGEN_DELAY;

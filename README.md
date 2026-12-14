@@ -28,7 +28,7 @@ prompts always show your real key.
 | Shield | `H` | Raise a bubble that absorbs **all** damage from every direction (only `/kill` and the void get through) until its durability (25 / 35 / 45 by Shield skill level) runs out. A hit bigger than what's left breaks it, but none of that hit reaches you. Press again to lower it: you get back the share of the 30 energy that the durability left is worth (e.g. half left = 15 back); a broken shield refunds nothing. It's a purely defensive stance: while it's up you **can't use items** (eat, drink, aim or fire the weapon, place blocks, throw things...), **Launch, Seize or melee**, but you can still move, mine, open doors and chests, levitate and evade. Launch objects you were already holding stay up and can be thrown once the shield drops (or put back with Cancel Launch). **Sneak + Shield raises a light shield** instead: same 30 energy, only 20% of the durability (9 at Shield 3), but **none of the restrictions** (fire, use items, Launch, Seize and melee as normal) and **no refund** when you lower it. **Sneak + Shield again** while a light shield is up **refills** it to full for another 30 energy (nothing happens if it's already full); plain Shield lowers it |
 | Levitate | Double-press `Space` | (Needs Defensive Mastery.) In mid-air (or floating at the surface of water or lava, head out), press jump a second time and **keep holding** to rise (up to 10 blocks, 10 blocks/s). Release to hover at that height (up to 10 s). Press jump while hovering to come down early. Afterwards you drift down (6 blocks/s); **press Space while descending** to switch between the slow drift and a normal-speed fall. No fall damage either way. Free; you must land (or touch water or lava) before using it again. Coming down into water or lava ends it there |
 | Ground Slam | `C` | (Needs Defensive Mastery.) While levitating (rising, hovering or descending), dive at what's under the crosshair: an enemy, the ground or water, or the top of a low step (aim at a taller wall or hillside and you land at its foot; aim further than 48 blocks and you dive in one straight line to the ground under the 48-block point of your aim; aim at the sky and you go straight down). While levitating, an **orange ring shows where a slam would land** and how far its blast reaches; if terrain is in the way, the dive stops there and drops, and the ring shows that spot. Movement keys do nothing during the dive. Getting caught on vines or ladders ends the dive with no blast; passing through water or lava ends it there (with the blast, and the ring shows it). Landing hits every enemy within 4 blocks (a sphere: above and below too, but not through floors or walls) for the same damage as one Charge round's blast (24 at the centre, a quarter at the edge; Weapon Damage and Weapon Mastery raise it like they raise Charge), and knocks them away. Costs 20 energy; no fall damage. Seized allies are spared |
-| Skill Tree | `K` | Open the skill tree to spend ability points (see below). `K` or `Esc` closes it |
+| Skill Tree | `K` | Spend ability and mastery points, or choose **Edit HUD** to arrange the overlays. `K` or `Esc` closes the tree |
 | Recall Service Weapon | `B` | If your weapon isn't in your inventory (left in a chest, lost, dropped somewhere), a new one appears in your hand (or inventory) in its last form, and the lost one dissolves wherever it is. Does nothing if you already have it |
 
 The Service Weapon's look changes with its form (pistol, shotgun, SMG, rail gun, grenade launcher).
@@ -138,7 +138,11 @@ mastery point to raise its level 3 bonus by **1%** (Vitality: +1 heart, Shield: 
 | Heavy Launch | +80% Launch damage | +160% (80) |
 
 A mastery bonus only counts while its skill is maxed. **Right-click** a skill to take one mastery
-point back out of it. Once the tree is maxed the Reset button becomes **Reset mastery**: it gives
+point back out of it. **Shift-click** fills that skill with as many unspent mastery points as it
+can take. **Shift-right-click** refunds all mastery on that skill. Hover over the skill to see
+the amount. These shortcuts leave regular skill levels and XP purchases unchanged.
+When a regular level is available, Shift-click does nothing, including in creative.
+Once the tree is maxed the Reset button becomes **Reset mastery**: it gives
 every spent mastery point back and leaves the tree's levels alone. (On a tree that isn't maxed,
 **Reset tree** gives back every spent point and every spent mastery point, kept for when the tree is
 maxed again.)
@@ -157,7 +161,7 @@ Operators can also hand points out (op level 2):
 /jessemod skills mastery set <players> <skill> <level>   # clamped to the skill's mastery max
 ```
 
-Spent plus unspent points never go over 52 (mastery: 690). Skill ids: `core_speed`, `core_energy`,
+Spent plus unspent points never go over 52 (mastery: 700). Skill ids: `core_speed`, `core_energy`,
 `core_energy_regen`, `core_health`, `core_mastery`, `evade`, `evade_mastery`, `projectile_slow`,
 `shield`, `defensive_mastery`, `weapon_forms`, `weapon_ammo`, `weapon_damage`, `weapon_cooling`,
 `weapon_ultimate`, `seize`, `launch_efficiency`, `launch_projectiles`, `launch_power`,
@@ -187,10 +191,52 @@ fire again until it refills to full (Cooling 3 removes this).
   previous shot's recovery over).
 - **Energy** is a bar across the top-centre half of the screen, like a boss bar, with a notch every
   10 energy (a bigger pool just has more notches); it moves below any vanilla boss bars. Levitation time left is shown just under it.
-- **Shield**: while it's up, the XP bar becomes a blue shield bar and the XP level number shows the
-  durability left (both come back when the shield drops). In first person the screen edges glow
+- **Shield**: by default the blue shield bar and remaining durability take the place of the XP
+  bar and level. Move the shield bar clear of the hotbar to keep the vanilla bar visible.
+  The durability number follows the shield bar until moved separately. Moving it clear of the
+  XP level lets you see both numbers. In first person the screen edges glow
   blue; in third person, and for everyone else, you're inside a glowing hex bubble. Hits flash
   the bubble and the bar; under a quarter left the bar pulses and the bubble flickers.
+- **Inventory Launch preview** appears while holding Sneak if you can grab another item.
+  It shows the Launch key, item icon, name, stack count, and offhand or hotbar slot.
+  Each grab uses one item in survival. The server checks the slot again on pickup.
+- **Parry** shows a shrinking mint arc above the crosshair when the server accepts
+  Sneak + Evade, even empty-handed. The arc turns gold on the first block and disappears
+  when the window ends. Its duration follows the server setting. Changing dimensions
+  keeps the remaining time and colour of an active parry. The window counts down during
+  dimension loading and pauses when the game is paused.
+
+### Edit HUD
+
+Press **`K` → Edit HUD** in a world. The editor uses sample values for active and inactive
+abilities. The Grip ring shows your current ammo. Select Overheat to preview the normal
+warning, or Parry to see the arc and warning together. The preview adapts to the selected
+element, including the form wheel and shield glow.
+You can move and resize energy, levitation, ammo, charge, overheat, parry, Launch prompts,
+inventory preview, Seize, the form wheel, the shield bar, its durability number, and the
+first-person shield glow separately. The glow covers the screen at 100%, so shrink it before moving it.
+
+| Control | Action |
+|---|---|
+| Click / drag | Click to select. Drag at least two GUI pixels to move an element |
+| `<` / `>` buttons or `[` / `]` keys | Cycle through elements, including overlapping arcs and the form wheel |
+| Arrow keys | Move one GUI pixel, or ten with Shift |
+| Scroll or type `-` / `+` | Resize in 5% steps from 50% to 200% (glow up to 100%). `=` also increases size |
+| Reset / Reset all | Restore the selected element or the entire layout to defaults |
+| Save / Esc | Apply the layout or discard unsaved changes |
+
+The help panel shows **Auto position** or **Custom position** for the selection.
+Selecting or scaling an automatic element keeps it automatic. When the window or GUI scale
+changes, a moved element near a screen edge keeps its outer margin in GUI pixels. Interior
+positions scale proportionally. The horizontal and vertical positions adjust independently.
+Legacy layouts without a saved window size stay proportional until you move a widget.
+Automatic prompts use the full width of the text and icons to avoid nearby indicators above
+the crosshair. They shrink to fit tight gaps without changing your saved scale. Reset restores
+automatic placement and size, including boss-bar avoidance for energy.
+The layout lives in `config/jessemod-hud.json` on your client and works without Mod Menu or Cloth Config.
+Server settings do not overwrite it.
+
+### Combat mechanics
 
 **Energy (abilities)**: 100 (more with Reservoir and Core Mastery), refills about 1.5 s after the
 last use. Launch 30 (refunded if you cancel), Seize 40, Evade 20 (a parry: 10, plus 10 more if it
@@ -294,9 +340,9 @@ Requires JDK 25 (`~/.jdks/temurin-25.0.5.1` works).
 | `command` | `/jessemod skills` |
 | `ability` | `LaunchAbility`, `SeizeAbility`, `EvadeAbility`, `LevitateAbility`, `GroundSlamAbility`, `ShieldAbility`, `ProjectileSlow` (server side) |
 | `entity` | `LaunchedBlockEntity`, `ChargeRoundEntity`, `ai/SeizedGoals` |
-| `network` | Payloads: keybind intents client→server, power sync server→client |
+| `network` | Payloads: keybind and mastery requests client→server, power sync and parry timing server→client |
 | `mixin` | Goal-selector access, seized-mob loyalty, levitation gravity/air control, anti-fly-kick, no item use under the shield |
-| `client` | Keybinds, `ClientAbilityController` (targeting, highlights, Launch input), `ClientWeaponController` (trigger), `ClientLevitation` (levitation phases + physics), `PowerHud` (ammo ring, energy bar, prompts), Launch object renderer, `ClientFormWheel` (hold-to-pick form wheel), `ShieldClient` (shield bar, edge glow) + shield bubble renderer, `SkillTreeScreen`, input/mouse/glow/FOV/boss-bar mixins |
+| `client` | Keybinds, `ClientAbilityController` (targeting, highlights, Launch input), `ClientWeaponController` (trigger), `ClientLevitation` (levitation phases + physics), `PowerHud` (rings, bars, prompts), `HudLayout` and `HudEditorScreen` (local HUD customization), Launch object renderer, `ClientFormWheel` (hold-to-pick form wheel), `ShieldClient` (shield bar, edge glow) + shield bubble renderer, `SkillTreeScreen`, input/mouse/glow/FOV/boss-bar mixins |
 
 The server checks every action itself: the client only sends what was pressed and
 what it was aiming at, and the server re-checks range, energy, ammo and line of sight.

@@ -175,8 +175,11 @@ public class SkillTreeScreen extends Screen {
 		scale = Math.min(1f, Math.min((bottom - top) / (2f * TREE_HALF_HEIGHT), (width - 16) / (2f * treeHalfWidth)));
 
 		int buttonY = height - FOOTER + 6;
+		addRenderableWidget(Button.builder(Component.translatable("screen.jessemod.hud.edit"),
+				b -> minecraft.gui.setScreen(new HudEditorScreen(this))).bounds(width - 63, 4, 59, 18).build());
 		buyButton = addRenderableWidget(Button.builder(Component.translatable("screen.jessemod.skill_tree.buy", SkillTree.XP_PER_POINT),
 				b -> ClientPlayNetworking.send(new ModPayloads.BuySkillPoint(buyingMastery))).bounds(width / 2 - 154, buttonY, 100, 20).build());
+		buyingMastery = false; // Reconcile the fresh button's ability-point label when returning from Edit HUD.
 		buyTooltipXp = -1;
 		resetButton = addRenderableWidget(Button.builder(Component.translatable("screen.jessemod.skill_tree.reset"), b -> onReset())
 				.bounds(width / 2 - 50, buttonY, 100, 20).build());
@@ -284,7 +287,13 @@ public class SkillTreeScreen extends Screen {
 				SkillData data = SkillTree.data(minecraft.player);
 				boolean level = data.canUpgrade(node);
 				if (level || canMaster(minecraft.player, data, node)) {
-					ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(node.ordinal(), !level));
+					if (event.hasShiftDown()) {
+						// Shift is mastery-only, including in creative where both currencies can be available.
+						if (level || !ClientPlayNetworking.canSend(ModPayloads.BulkMastery.TYPE)) return true;
+						ClientPlayNetworking.send(new ModPayloads.BulkMastery(node.ordinal(), false));
+					} else {
+						ClientPlayNetworking.send(new ModPayloads.SpendSkillPoint(node.ordinal(), !level));
+					}
 					minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1f));
 				}
 				return true;
@@ -295,7 +304,12 @@ public class SkillTreeScreen extends Screen {
 			if (node != null) {
 				// Right-click: the inverse of spending a mastery point.
 				if (SkillTree.data(minecraft.player).mastery(node) > 0) {
-					ClientPlayNetworking.send(new ModPayloads.RefundMasteryPoint(node.ordinal()));
+					if (event.hasShiftDown()) {
+						if (!ClientPlayNetworking.canSend(ModPayloads.BulkMastery.TYPE)) return true;
+						ClientPlayNetworking.send(new ModPayloads.BulkMastery(node.ordinal(), true));
+					} else {
+						ClientPlayNetworking.send(new ModPayloads.RefundMasteryPoint(node.ordinal()));
+					}
 					minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 0.8f));
 				}
 				return true;
@@ -547,6 +561,7 @@ public class SkillTreeScreen extends Screen {
 				lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_max").append(line).withStyle(ChatFormatting.DARK_GRAY));
 			}
 		}
+		boolean bulk = ClientPlayNetworking.canSend(ModPayloads.BulkMastery.TYPE);
 		if (!open) {
 			lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_locked").withStyle(ChatFormatting.RED));
 		} else if (mastery >= cap) {
@@ -558,9 +573,15 @@ public class SkillTreeScreen extends Screen {
 					: node == SkillNode.SHIELD ? "screen.jessemod.skill_tree.mastery_click_durability"
 					: node == SkillNode.EVADE ? "screen.jessemod.skill_tree.mastery_click_block"
 					: "screen.jessemod.skill_tree.mastery_click").withColor(COLOR_MASTERY & 0xFFFFFF));
+			if (bulk && data.masteryToSpend(node) > 1) {
+				lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_fill", data.masteryToSpend(node)).withStyle(ChatFormatting.GREEN));
+			}
 		}
 		if (mastery > 0) {
 			lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_refund").withStyle(ChatFormatting.GRAY));
+			if (bulk && mastery > 1) {
+				lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_refund_all", mastery).withStyle(ChatFormatting.GRAY));
+			}
 		}
 	}
 

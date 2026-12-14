@@ -1,6 +1,8 @@
 package com.jesse.jessemod.client;
 
 import com.jesse.jessemod.ability.ShieldAbility;
+import com.jesse.jessemod.client.HudLayout.Box;
+import com.jesse.jessemod.client.HudLayout.Part;
 import com.jesse.jessemod.client.mixin.BossHealthOverlayAccessor;
 import com.jesse.jessemod.item.ServiceWeaponItem;
 import com.jesse.jessemod.power.LevitationPhase;
@@ -17,15 +19,19 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.joml.Matrix3x2fStack;
+
+import java.util.List;
 
 /**
  * The powers HUD.
  * <ul>
  *   <li><b>Ammo:</b> a segmented half-ring hugging the bottom of the crosshair, one
- *       segment per shot a full magazine gives in the current form (Grip 13, Shatter 5,
- *       Spin 32, Pierce 3, Charge 4). Red while overheated. A thin inner arc shows
+ *       segment per shot a full magazine gives in the current form.
+ *       Red while overheated. A thin outer arc shows
  *       Pierce/Charge charge-up.</li>
  *   <li><b>Energy:</b> a boss-bar-style bar across the top-centre half of the screen
  *       (25% each side of centre), placed below any vanilla boss bars.</li>
@@ -43,6 +49,8 @@ public final class PowerHud {
 	/** Charge arc sits just OUTSIDE the ammo ring, clear of vanilla's attack indicator under the crosshair. */
 	private static final float CHARGE_RADIUS = RING_RADIUS + RING_THICKNESS + 1.5f;
 	private static final float CHARGE_THICKNESS = 1.5f;
+	static final float RING_MIDDLE = RING_RADIUS + RING_THICKNESS / 2;
+	static final float CHARGE_MIDDLE = CHARGE_RADIUS + CHARGE_THICKNESS / 2;
 	/** Vanilla's crosshair sprite size; it's placed with integer maths we must match. */
 	private static final int CROSSHAIR_SIZE = 15;
 	/** Vanilla action bar text starts at guiHeight - 72 (backdrop from - 74); keep prompts above it. */
@@ -76,46 +84,86 @@ public final class PowerHud {
 
 	public static void render(GuiGraphicsExtractor g, DeltaTracker delta) {
 		Minecraft mc = Minecraft.getInstance();
-		LocalPlayer player = mc.player;
-		// (F1 "hide GUI" is handled for us: elements attached to vanilla HUD layers are skipped with them.)
-		if (player == null || player.isSpectator()) return;
+		// The editor draws one complete sample layout over the world, including inactive powers.
+		if (mc.player == null || mc.player.isSpectator() || mc.gui.screen() instanceof HudEditorScreen) return;
+		draw(g, HudLayout.active(), null, delta.getGameTimeDeltaPartialTick(true));
+	}
 
-		Font font = mc.font;
+	static void draw(GuiGraphicsExtractor g, HudLayout layout, Part editing, float partialTick) {
+		layout.bounds.clear();
+		Minecraft mc = Minecraft.getInstance();
+		LocalPlayer player = mc.player;
+		if (player == null) return;
+		boolean preview = editing != null;
+		if (editing == Part.GLOW) ShieldClient.drawGlow(g, layout, 110);
 		int w = g.guiWidth();
 		int h = g.guiHeight();
 		// Exactly where vanilla centres its crosshair (integer division first).
 		float cx = (w - CROSSHAIR_SIZE) / 2 + CROSSHAIR_SIZE / 2f;
 		float cy = (h - CROSSHAIR_SIZE) / 2 + CROSSHAIR_SIZE / 2f;
+		boolean main = ServiceWeaponItem.isWeapon(player.getMainHandItem());
+		boolean wheel = preview ? editing == Part.WHEEL : ClientFormWheel.isOpen();
+		// Show the normal label position when editing Overheat. Editing Parry shows both together.
+		float parry = preview ? (editing == Part.OVERHEAT ? 0f : 0.7f) : ClientPowerState.parryFraction(player, partialTick);
+		float below = cy + 15;
+		if (main || preview) {
+			WeaponForm form = preview ? WeaponForm.GRIP : ServiceWeaponItem.getForm(player.getMainHandItem());
+			Box ammo = layout.place(Part.AMMO, w, h, cx, cy, 38, 38);
+			ammo.push(g);
+			drawAmmoRing(g, player, 0, 0, form);
+			g.pose().popMatrix();
 
-		ItemStack weapon = ServiceWeaponItem.isWeapon(player.getMainHandItem()) ? player.getMainHandItem() : null;
-		int belowCrosshair = Math.round(cy) + 15;
-		if (weapon != null) {
-			WeaponForm form = ServiceWeaponItem.getForm(weapon);
-			drawAmmoRing(g, player, cx, cy, form);
-			drawCharge(g, player, cx, cy, form, delta);
-			belowCrosshair = Math.round(cy + CHARGE_RADIUS + CHARGE_THICKNESS) + 4;
-			if (ClientPowerState.overheated) {
-				// Above the crosshair: the space under the ring is for prompts.
-				g.centeredText(font, Component.translatable("hud.jessemod.overheated"), w / 2,
-						Math.round(cy - CROSSHAIR_SIZE / 2f) - LINE - 2, COLOR_OVERHEAT);
+			Box charge = layout.place(Part.CHARGE, w, h, ammo.x(), ammo.y(), 44, 44);
+			charge.push(g);
+			if (preview) {
+				drawSegmentedArc(g, 0, 0, CHARGE_RADIUS, CHARGE_THICKNESS, 3, i -> i < 2 ? 1 : 0,
+						i -> COLOR_CHARGED, dim(COLOR_CHARGED, 0.25f));
+			} else {
+				drawCharge(g, player, 0, 0, form, partialTick);
+			}
+			g.pose().popMatrix();
+			below = Math.max(below, cy + 4 + Math.max(ammo.height(), charge.height()) / 2);
+
+			if (preview ? editing == Part.OVERHEAT || editing == Part.PARRY : ClientPowerState.overheated) {
+				Component text = Component.translatable("hud.jessemod.overheated");
+				float gap = parry > 0 ? 22 * layout.scale(Part.PARRY) : CROSSHAIR_SIZE / 2f;
+				Box label = layout.place(Part.OVERHEAT, w, h, ammo.x(), ammo.y() - gap - 2 - LINE * layout.scale(Part.OVERHEAT) / 2,
+						mc.font.width(text) + 2, LINE);
+				label.pushText(g);
+				g.centeredText(mc.font, text, 0, 0, COLOR_OVERHEAT);
+				g.pose().popMatrix();
 			}
 		}
 
-		int energyBottom = drawEnergyBar(g, mc, w, h);
-		drawLevitation(g, font, w, energyBottom + 3);
-		if (ClientFormWheel.isOpen() && weapon != null) {
-			drawFormWheel(g, font, player, cx, cy, ServiceWeaponItem.getForm(weapon));
-		} else if (ClientFormWheel.isOpen() && ServiceWeaponItem.isWeapon(player.getOffhandItem())) {
-			drawFormWheel(g, font, player, cx, cy, ServiceWeaponItem.getForm(player.getOffhandItem()));
-		} else {
-			drawPrompts(g, font, w, h, cy, belowCrosshair);
+		if (parry > 0) {
+			Box indicator = layout.place(Part.PARRY, w, h, cx, cy, 42, 42);
+			indicator.push(g);
+			int color = !preview && ClientPowerState.parryLanded ? 0xFFFFD067 : 0xFF82FFDB;
+			// The upper arc closes towards twelve o'clock, clear of the ammo and charge arcs below.
+			arc(g, 0, 0, RING_RADIUS, RING_THICKNESS, 198, 342, dim(color, 0.24f));
+			arc(g, 0, 0, RING_RADIUS, RING_THICKNESS, 270 - 72 * parry, 270 + 72 * parry, color);
+			g.pose().popMatrix();
 		}
+
+		Box energy = drawEnergyBar(g, mc, layout, preview);
+		drawLevitation(g, mc.font, layout, energy, preview);
+		if (wheel && (preview || main || ServiceWeaponItem.isWeapon(player.getOffhandItem()))) {
+			WeaponForm form = preview ? WeaponForm.GRIP : ServiceWeaponItem.getForm(main ? player.getMainHandItem() : player.getOffhandItem());
+			Box picker = layout.place(Part.WHEEL, w, h, cx, cy, 126, 120);
+			picker.push(g);
+			drawFormWheel(g, mc.font, player, 0, 0, form);
+			g.pose().popMatrix();
+		} else {
+			drawPrompts(g, mc, layout, cy - 24, below, editing);
+		}
+		if (preview) ShieldClient.previewShield(g, layout);
 	}
 
 	// ---- Form wheel ---------------------------------------------------------------
 
 	private static final float WHEEL_INNER = 30f;
 	private static final float WHEEL_THICKNESS = 24f;
+	static final float WHEEL_MIDDLE = WHEEL_INNER + WHEEL_THICKNESS / 2;
 	private static final float WHEEL_SECTOR_GAP_DEG = 3f;
 	private static final int COLOR_WHEEL_LOCKED = 0xC0303030;
 	private static final int COLOR_WHEEL_LOCKED_SELECTED = 0xE0505050;
@@ -203,11 +251,11 @@ public final class PowerHud {
 	 * Charge arc outside the ammo ring while charging Pierce (one stage) or Charge (one
 	 * per round). A stage only turns white if the server would really fire it now.
 	 */
-	private static void drawCharge(GuiGraphicsExtractor g, LocalPlayer player, float cx, float cy, WeaponForm form, DeltaTracker delta) {
+	private static void drawCharge(GuiGraphicsExtractor g, LocalPlayer player, float cx, float cy, WeaponForm form, float partialTick) {
 		int stages = ServiceWeaponItem.chargeStages(player, form);
 		if (stages == 0 || !ClientWeaponController.isTriggerHeld() || ClientWeaponController.pressForm() != form) return;
 		// Partial tick for smoothness, but never reaching a threshold before the real tick does.
-		float held = ClientWeaponController.triggerTicks() + Mth.clamp(delta.getGameTimeDeltaPartialTick(true), 0f, 0.999f);
+		float held = ClientWeaponController.triggerTicks() + Mth.clamp(partialTick, 0f, 0.999f);
 		int shots = ServiceWeaponItem.shotsAvailable(player, form, ClientPowerState.ammo, ClientPowerState.overheated);
 		int honoured = form == WeaponForm.CHARGE ? Math.min(stages, shots) : Math.min(1, shots);
 		drawSegmentedArc(g, cx, cy, CHARGE_RADIUS, CHARGE_THICKNESS, stages,
@@ -292,24 +340,27 @@ public final class PowerHud {
 
 	// ---- Energy (top, boss-bar style) -------------------------------------------
 
-	/** Draws the energy bar and returns its bottom edge (for things stacked underneath). */
-	private static int drawEnergyBar(GuiGraphicsExtractor g, Minecraft mc, int w, int h) {
-		int x0 = w / 4;
-		int x1 = w - w / 4; // 25% of the screen on each side of centre
-		int y = topBelowBossBars(mc, h);
+	private static Box drawEnergyBar(GuiGraphicsExtractor g, Minecraft mc, HudLayout layout, boolean preview) {
+		int w = g.guiWidth(), h = g.guiHeight();
+		int width = HudLayout.energyWidth(w) - 2;
+		float center = topBelowBossBars(mc, h) - 1 + (ENERGY_HEIGHT + 2) * layout.scale(Part.ENERGY) / 2;
+		Box box = layout.place(Part.ENERGY, w, h, w / 2f, center, width + 2, ENERGY_HEIGHT + 2);
+		box.push(g);
+		g.pose().translate(-width / 2f, -ENERGY_HEIGHT / 2f);
 		float max = SkillTree.maxEnergy(mc.player);
-		float energy = Mth.clamp(ClientPowerState.energy / max, 0f, 1f);
-		int color = ClientPowerState.energy >= SkillTree.evadeCost(mc.player) ? COLOR_ENERGY : COLOR_ENERGY_LOW;
+		float energy = preview ? 0.75f : Mth.clamp(ClientPowerState.energy / max, 0f, 1f);
+		int color = preview || ClientPowerState.energy >= SkillTree.evadeCost(mc.player) ? COLOR_ENERGY : COLOR_ENERGY_LOW;
 
-		g.fill(x0 - 1, y - 1, x1 + 1, y + ENERGY_HEIGHT + 1, COLOR_BACK);
-		g.fill(x0, y, x0 + Math.round((x1 - x0) * energy), y + ENERGY_HEIGHT, color);
+		g.fill(-1, -1, width + 1, ENERGY_HEIGHT + 1, COLOR_BACK);
+		g.fill(0, 0, Math.round(width * energy), ENERGY_HEIGHT, color);
 		// A notch every 10 energy (like vanilla's notched boss bars) to make costs readable;
 		// a bigger pool from the skill tree just gets more of them.
 		for (int k = 1; k * ENERGY_NOTCH < max - 0.01f; k++) {
-			int nx = x0 + Math.round((x1 - x0) * (k * ENERGY_NOTCH / max));
-			g.fill(nx, y, nx + 1, y + ENERGY_HEIGHT, COLOR_NOTCH);
+			int nx = Math.round(width * (k * ENERGY_NOTCH / max));
+			g.fill(nx, 0, nx + 1, ENERGY_HEIGHT, COLOR_NOTCH);
 		}
-		return y + ENERGY_HEIGHT + 1;
+		g.pose().popMatrix();
+		return box;
 	}
 
 	/** Top of the energy bar: near the top edge, or just below the last visible vanilla boss bar. */
@@ -329,48 +380,158 @@ public final class PowerHud {
 
 	// ---- Levitation -------------------------------------------------------------
 
-	private static void drawLevitation(GuiGraphicsExtractor g, Font font, int w, int y) {
+	private static void drawLevitation(GuiGraphicsExtractor g, Font font, HudLayout layout, Box energy, boolean preview) {
 		LevitationPhase phase = ClientLevitation.phase();
-		if (phase == LevitationPhase.RISING || phase == LevitationPhase.HOVER) {
-			float left = ClientLevitation.hoverRemaining();
-			int x0 = w / 2 - w / 8;
-			int x1 = w / 2 + w / 8;
-			g.fill(x0 - 1, y - 1, x1 + 1, y + 2 + 1, COLOR_BACK);
-			g.fill(x0, y, x0 + Math.round((x1 - x0) * left), y + 2, COLOR_LEVITATE);
+		boolean timer = preview || phase == LevitationPhase.RISING || phase == LevitationPhase.HOVER;
+		if (!timer && phase != LevitationPhase.DESCEND) return;
+		float left = preview ? 0.72f : ClientLevitation.hoverRemaining();
+		Component text;
+		if (timer) {
 			String seconds = String.format("%.1fs", left * PowerConfig.LEVITATE_HOVER_TICKS / 20f);
-			g.centeredText(font, Component.translatable("hud.jessemod.levitate", seconds), w / 2, y + 5, COLOR_LEVITATE);
-		} else if (phase == LevitationPhase.DESCEND) {
+			text = Component.translatable("hud.jessemod.levitate", seconds);
+		} else {
 			String key = ClientLevitation.isNormalFall() ? "hud.jessemod.levitate_falling" : "hud.jessemod.levitate_descending";
-			g.centeredText(font, Component.translatable(key, net.minecraft.client.Minecraft.getInstance().options.keyJump.getTranslatedKeyMessage()),
-					w / 2, y + 1, COLOR_LEVITATE);
+			text = Component.translatable(key, Minecraft.getInstance().options.keyJump.getTranslatedKeyMessage());
 		}
+		int half = g.guiWidth() / 8;
+		float scale = layout.scale(Part.LEVITATION);
+		Box box = layout.place(Part.LEVITATION, g.guiWidth(), g.guiHeight(), energy.x(), energy.bottom() + 2 + 8 * scale,
+				Math.max(2 * half, font.width(text)) + 2, 16);
+		box.push(g);
+		if (timer) {
+			g.fill(-half - 1, -8, half + 1, -4, COLOR_BACK);
+			g.fill(-half, -7, -half + Math.round(2 * half * left), -5, COLOR_LEVITATE);
+		}
+		g.centeredText(font, text, 0, timer ? -2 : -6, COLOR_LEVITATE);
+		g.pose().popMatrix();
 	}
 
 	// ---- Prompts ----------------------------------------------------------------
 
 	private record Prompt(Component text, int color) {}
 
-	/**
-	 * Launch / Seize prompts, stacked under the ring but never on top of vanilla's action
-	 * bar (which our own messages use); if there's no room below, they go above the crosshair.
-	 */
-	private static void drawPrompts(GuiGraphicsExtractor g, Font font, int w, int h, float crosshairY, int belowCrosshair) {
-		java.util.List<Prompt> lines = collectPrompts();
-		if (lines.isEmpty()) return;
-		int height = lines.size() * LINE;
-		int y = Math.min(belowCrosshair, h - ACTION_BAR_TOP_FROM_BOTTOM - height);
-		if (y < belowCrosshair - LINE) {
-			// Too tight below: use the empty space above the crosshair (and above OVERHEATED).
-			y = Math.round(crosshairY - CROSSHAIR_SIZE / 2f) - 2 * LINE - 4 - height;
+	private static final Part[] ABOVE_RING = {Part.PARRY, Part.OVERHEAT, Part.LEVITATION, Part.ENERGY};
+
+	/** Find the nearest full-height gap above the reticle, or the largest gap if space is tight. */
+	private record Gap(float top, float bottom) {
+		float height() { return bottom - top; }
+	}
+
+	private static Gap promptGap(HudLayout layout, float centre, float halfWidth, float bottom, float needed) {
+		Gap best = new Gap(0, 0);
+		while (bottom > 0) {
+			Box obstacle = null;
+			for (Part part : ABOVE_RING) {
+				Box box = layout.bounds.get(part);
+				if (box == null || box.top() - 2 >= bottom || Math.abs(box.x() - centre) >= box.width() / 2 + halfWidth + 2) continue;
+				if (obstacle == null || box.bottom() > obstacle.bottom()) obstacle = box;
+			}
+			Gap gap = new Gap(obstacle == null ? 0 : obstacle.bottom() + 2, bottom);
+			if (gap.height() >= needed) return gap;
+			if (gap.height() > best.height()) best = gap;
+			if (obstacle == null) break;
+			bottom = obstacle.top() - 2;
 		}
-		for (Prompt line : lines) {
-			g.centeredText(font, line.text(), w / 2, y, line.color());
-			y += LINE;
+		return best;
+	}
+
+	private static void drawPrompts(GuiGraphicsExtractor g, Minecraft mc, HudLayout layout, float above, float below, Part editing) {
+		boolean preview = editing != null;
+		int slot = preview ? 4 : ClientAbilityController.inventoryLaunchSlot();
+		// The slot is chosen once per tick, but the server can empty it between frames.
+		ItemStack stack;
+		List<Prompt> launch;
+		if (preview) {
+			// While adding an inventory item, the only other Launch prompt is Cancel.
+			boolean throwing = editing == Part.LAUNCH || editing == Part.PARRY || editing == Part.OVERHEAT;
+			stack = throwing ? ItemStack.EMPTY : new ItemStack(Items.COBBLESTONE, 32);
+			Prompt cancel = new Prompt(cancelHint(), 0xFFB0B0B0);
+			launch = throwing ? List.of(new Prompt(Component.translatable("hud.jessemod.launch",
+					ModKeyMappings.LAUNCH.getTranslatedKeyMessage(), 2), 0xFFFFB070), cancel) : List.of(cancel);
+		} else {
+			stack = slot < 0 ? ItemStack.EMPTY : mc.player.getInventory().getItem(slot);
+			launch = launchPrompts();
+		}
+		LivingEntity target = ClientAbilityController.seizeCandidate();
+		if (stack.isEmpty() && launch.isEmpty() && !preview && target == null) return;
+
+		// Measure once, using the actual translated labels, keys and item name. Only automatic
+		// widgets reserve space, including their full width on either side of the crosshair.
+		var groups = new java.util.ArrayList<PromptGroup>(3);
+		if (!stack.isEmpty()) {
+			Component source = slot == Inventory.SLOT_OFFHAND ? Component.translatable("hud.jessemod.offhand")
+					: Component.translatable("hud.jessemod.hotbar", slot + 1);
+			Component label = Component.translatable("hud.jessemod.inventory", ModKeyMappings.LAUNCH.getTranslatedKeyMessage(),
+					stack.getHoverName(), stack.getCount(), source);
+			groups.add(new PromptGroup(Part.INVENTORY, List.of(new Prompt(label, 0xFFFFE0B8)), stack, (mc.font.width(label) + 27) / 2, 20));
+		}
+		if (!launch.isEmpty()) groups.add(PromptGroup.text(mc.font, Part.LAUNCH, launch));
+		if (preview || target != null) {
+			Component name = preview ? Component.translatable("entity.minecraft.zombie") : target.getDisplayName();
+			Component text = Component.translatable("hud.jessemod.seize", ModKeyMappings.SEIZE.getTranslatedKeyMessage(), name);
+			groups.add(PromptGroup.text(mc.font, Part.SEIZE, List.of(new Prompt(text, COLOR_ENERGY))));
+		}
+
+		float height = 0, halfWidth = 0;
+		for (PromptGroup group : groups) {
+			if (!layout.get(group.part).automatic()) continue;
+			height += group.spacing(layout);
+			halfWidth = Math.max(halfWidth, group.halfWidth * layout.scale(group.part));
+		}
+		float y = Math.min(below, g.guiHeight() - ACTION_BAR_TOP_FROM_BOTTOM - height);
+		float fit = 1f;
+		if (height > 0 && y < below - LINE) {
+			Gap gap = promptGap(layout, g.guiWidth() / 2, halfWidth, above, height);
+			if (gap.height() > 0) {
+				fit = Math.min(1f, gap.height() / height);
+				y = gap.bottom() - height * fit;
+			}
+		}
+		for (PromptGroup group : groups) {
+			group.draw(g, mc.font, layout, y, preview, fit);
+			if (layout.get(group.part).automatic()) y += group.spacing(layout) * fit;
 		}
 	}
 
-	private static java.util.List<Prompt> collectPrompts() {
-		java.util.List<Prompt> lines = new java.util.ArrayList<>(3);
+	private record PromptGroup(Part part, List<Prompt> lines, ItemStack icon, int halfWidth, int height) {
+		static PromptGroup text(Font font, Part part, List<Prompt> lines) {
+			int width = 0;
+			for (Prompt line : lines) width = Math.max(width, font.width(line.text));
+			return new PromptGroup(part, lines, ItemStack.EMPTY, width / 2 + 3, LINE * lines.size());
+		}
+
+		float spacing(HudLayout layout) {
+			return height * layout.scale(part) + (part == Part.INVENTORY ? 2 : 0);
+		}
+
+		void draw(GuiGraphicsExtractor g, Font font, HudLayout layout, float y, boolean preview, float fit) {
+			Box box = layout.prompt(part, g.guiWidth(), g.guiHeight(), y, halfWidth * 2, height, fit);
+			box.pushText(g);
+			if (part == Part.INVENTORY) {
+				g.fill(-halfWidth, 0, halfWidth, height, COLOR_BACK);
+				g.fill(-halfWidth, 0, 1 - halfWidth, height, 0xFFFFB070);
+				g.item(icon, 3 - halfWidth, 2);
+				g.text(font, lines.getFirst().text, 22 - halfWidth, 6, lines.getFirst().color);
+			} else {
+				if (preview) g.fill(-halfWidth, 0, halfWidth, height, 0xE010151D);
+				int row = 0;
+				for (Prompt line : lines) {
+					g.centeredText(font, line.text, 0, row, line.color);
+					row += LINE;
+				}
+			}
+			g.pose().popMatrix();
+		}
+	}
+
+	private static Component cancelHint() {
+		return Component.translatable("hud.jessemod.launch_cancel", ModKeyMappings.CANCEL_LAUNCH.getTranslatedKeyMessage());
+	}
+
+	private static List<Prompt> launchPrompts() {
+		if (ClientAbilityController.inventoryMode()) {
+			return ClientPowerState.isHoldingBlock() ? List.of(new Prompt(cancelHint(), 0xFFB0B0B0)) : List.of();
+		}
 		if (ClientPowerState.isHoldingBlock()) {
 			int held = ClientPowerState.heldCount;
 			var targets = ClientAbilityController.glowTargets();
@@ -385,27 +546,16 @@ public final class PowerHud {
 			} else {
 				text = Component.translatable("hud.jessemod.launch_at_many", key, held, targets.size());
 			}
-			lines.add(new Prompt(text, 0xFFFFB070));
-			Component cancel = Component.translatable("hud.jessemod.launch_cancel", ModKeyMappings.CANCEL_LAUNCH.getTranslatedKeyMessage());
+			Component cancel = cancelHint();
 			Component hint = held < Unlocks.maxHeld(Minecraft.getInstance().player) && (ClientAbilityController.highlightedBlock() != null
 					|| ClientAbilityController.highlightedMob() != null || ClientAbilityController.highlightedProjectile() != null)
 					? Component.translatable("hud.jessemod.launch_add").append("   ").append(cancel)
 					: cancel;
-			lines.add(new Prompt(hint, 0xFFB0B0B0));
-		} else if (ClientAbilityController.highlightedProjectile() != null) {
-			lines.add(new Prompt(Component.translatable("hud.jessemod.launch_pick_body",
-					ModKeyMappings.LAUNCH.getTranslatedKeyMessage(), ClientAbilityController.highlightedProjectile().getDisplayName()),
-					0xFFFFB070));
-		} else if (ClientAbilityController.highlightedMob() != null) {
-			lines.add(new Prompt(Component.translatable("hud.jessemod.launch_pick_body",
-					ModKeyMappings.LAUNCH.getTranslatedKeyMessage(), ClientAbilityController.highlightedMob().getDisplayName()),
-					0xFFFFB070));
+			return List.of(new Prompt(text, 0xFFFFB070), new Prompt(hint, 0xFFB0B0B0));
 		}
-		LivingEntity seize = ClientAbilityController.seizeCandidate();
-		if (seize != null) {
-			lines.add(new Prompt(Component.translatable("hud.jessemod.seize",
-					ModKeyMappings.SEIZE.getTranslatedKeyMessage(), seize.getDisplayName()), 0xFF7FE7FF));
-		}
-		return lines;
+		var entity = ClientAbilityController.highlightedProjectile();
+		if (entity == null) entity = ClientAbilityController.highlightedMob();
+		return entity == null ? List.of() : List.of(new Prompt(Component.translatable("hud.jessemod.launch_pick_body",
+				ModKeyMappings.LAUNCH.getTranslatedKeyMessage(), entity.getDisplayName()), 0xFFFFB070));
 	}
 }

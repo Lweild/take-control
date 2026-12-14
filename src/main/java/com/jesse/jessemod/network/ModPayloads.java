@@ -214,6 +214,20 @@ public final class ModPayloads {
 		}
 	}
 
+	/** Shift-click requests a fill or refund. Only the server decides how many points to move. */
+	public record BulkMastery(int node, boolean refund) implements CustomPacketPayload {
+		public static final Type<BulkMastery> TYPE = payloadType("bulk_mastery");
+		public static final StreamCodec<RegistryFriendlyByteBuf, BulkMastery> CODEC = StreamCodec.composite(
+				ByteBufCodecs.VAR_INT, BulkMastery::node,
+				ByteBufCodecs.BOOL, BulkMastery::refund,
+				BulkMastery::new);
+
+		@Override
+		public Type<BulkMastery> type() {
+			return TYPE;
+		}
+	}
+
 	/** Skill tree screen's Buy button: trade XP for one ability point (or, with {@code mastery}, one mastery point). */
 	public record BuySkillPoint(boolean mastery) implements CustomPacketPayload {
 		public static final Type<BuySkillPoint> TYPE = payloadType("buy_skill_point");
@@ -263,6 +277,20 @@ public final class ModPayloads {
 
 		@Override
 		public Type<Shot> type() {
+			return TYPE;
+		}
+	}
+
+	/** Owner only, on parry start, first block, early cancellation or transfer to a new level. */
+	public record ParryWindow(int remaining, boolean landed) implements CustomPacketPayload {
+		public static final Type<ParryWindow> TYPE = payloadType("parry_window");
+		public static final StreamCodec<RegistryFriendlyByteBuf, ParryWindow> CODEC = StreamCodec.composite(
+				ByteBufCodecs.VAR_INT, ParryWindow::remaining,
+				ByteBufCodecs.BOOL, ParryWindow::landed,
+				ParryWindow::new);
+
+		@Override
+		public Type<ParryWindow> type() {
 			return TYPE;
 		}
 	}

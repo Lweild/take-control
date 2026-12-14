@@ -63,7 +63,11 @@ public class JesseMod implements ModInitializer {
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> ShieldAbility.onDeath(entity));
 		// Skill tree effects outside the power code: food on hostile kills, attribute bonuses after respawn.
 		ServerLivingEntityEvents.AFTER_DEATH.register(SkillManager::onDeath);
-		ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> SkillManager.onRespawn(newPlayer, alive));
+		ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+			SkillManager.onRespawn(newPlayer, alive);
+			// Cross-level respawns (End exit) also fire AFTER_PLAYER_CHANGE_LEVEL below.
+			if (alive && oldPlayer.level() == newPlayer.level()) EvadeAbility.resyncActiveParry(newPlayer);
+		});
 		// No melee under the shield (mining still works).
 		AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) ->
 				ShieldAbility.refuseIfShielded(player) ? InteractionResult.FAIL : InteractionResult.PASS);
@@ -71,8 +75,10 @@ public class JesseMod implements ModInitializer {
 		// and when a player leaves the level they are in (logout is PlayerListMixin).
 		ServerLifecycleEvents.SERVER_STOPPING.register(server ->
 				server.getPlayerList().getPlayers().forEach(p -> LaunchAbility.settleAll(p, p.level())));
-		ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) ->
-				LaunchAbility.settleAll(player, origin));
+		ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) -> {
+			LaunchAbility.settleAll(player, origin);
+			EvadeAbility.resyncActiveParry(player);
+		});
 
 		LOGGER.info("Take Control loaded: weapon forms, Launch, Seize, Levitate, Evade, Shield");
 	}
