@@ -56,10 +56,12 @@ public class JesseMod implements ModInitializer {
 		ServerTickEvents.END_LEVEL_TICK.register(SeizeAbility::tickVisuals);
 		ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> SeizeAbility.onEntityLoad(entity));
 		ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> SeizeAbility.onEntityUnload(entity));
-		// Order matters: a parry blocks a hit first, so it costs the shield nothing.
+		// Order matters (the first to cancel wins): Levitate's fall-damage cancel and Ground Slam's
+		// immunity come first, so neither a parry nor a shield pays for a hit that does nothing;
+		// then a parry blocks a hit before the shield, so it costs the shield nothing.
+		ServerLivingEntityEvents.ALLOW_DAMAGE.register(LevitateAbility::allowDamage);
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register(EvadeAbility::allowDamage);
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register(ShieldAbility::allowDamage);
-		ServerLivingEntityEvents.ALLOW_DAMAGE.register(LevitateAbility::allowDamage);
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> ShieldAbility.onDeath(entity));
 		// Skill tree effects outside the power code: food on hostile kills, attribute bonuses after respawn.
 		ServerLivingEntityEvents.AFTER_DEATH.register(SkillManager::onDeath);

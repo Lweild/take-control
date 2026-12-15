@@ -18,6 +18,10 @@ public final class PowerState {
 	public int groundedTicks;
 	/** {@code tickCount} when levitation last ended: fall damage stays off for a moment after. */
 	public int levitationEndTick = -1000;
+	/** {@code tickCount} when the last Ground Slam dive ended (landed or not): no damage at all for a moment after. */
+	public int slamEndTick = -1000;
+	/** {@code tickCount} past which the current dive can't legitimately still be going (see {@code GroundSlamAbility.maxDiveTicks}). */
+	public int slamDeadlineTick = -1000;
 	/** Where the last Ground Slam went off (null before the first); the gametest checks it against the ring. */
 	public net.minecraft.world.phys.Vec3 lastSlamAt;
 	/** Where the server saw the player when the dash's last step-up was sent (null: none pending), and the feet height it aims for. */

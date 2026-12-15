@@ -19,6 +19,9 @@ public final class ModTags {
 	/** Heavy creatures whose bodies hit much harder when launched. */
 	public static final TagKey<EntityType<?>> DENSE_MOBS = TagKey.create(Registries.ENTITY_TYPE, JesseMod.id("dense_launchables"));
 
-	/** Projectiles Launch can catch out of the air (with the Catch skill). */
+	/**
+	 * What Launch can catch out of the air (with the Catch skill): projectiles, plus lit TNT
+	 * ({@code minecraft:tnt}, the only non-projectile entry that counts).
+	 */
 	public static final TagKey<EntityType<?>> LAUNCHABLE_PROJECTILES = TagKey.create(Registries.ENTITY_TYPE, JesseMod.id("launchable_projectiles"));
 }

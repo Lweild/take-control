@@ -25,7 +25,8 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Ground Slam: while levitating, press the Ground Slam key to dive at the ground under the
  * crosshair (straight down if none is in reach below); landing hits
- * every enemy within {@link PowerConfig#SLAM_RADIUS} blocks for a Charge round's blast damage.
+ * every enemy within {@link SkillTree#slamRadius} blocks for a Charge round's blast damage (the
+ * player is immune to damage through the dive and just after: {@link LevitateAbility#allowDamage}).
  * <p>
  * Like the rest of Levitate, the dive itself is client physics ({@code ClientLevitation}, phase
  * {@link LevitationPhase#SLAM}); the server checks the unlock, shield and energy when the phase
@@ -40,7 +41,21 @@ public final class GroundSlamAbility {
 		if (Unlocks.refuseIfLocked(player, Unlock.LEVITATE) || ShieldAbility.refuseIfShielded(player)) return false;
 		if (!PowerManager.trySpendEnergy(player, state, PowerConfig.SLAM_COST)) return false;
 		play(player, SoundEvents.MACE_SMASH_AIR, 0.8f, 0.8f);
+		state.slamDeadlineTick = player.tickCount + maxDiveTicks(player);
 		return true;
+	}
+
+	/**
+	 * The longest a dive started here can take: the farthest aimed path (reach, then the ground
+	 * search under it, as {@code ClientLevitation.planSlam} simulates it), then a straight drop
+	 * from this height to the bottom of the world, plus {@link PowerConfig#SLAM_LAG_TICKS}. The
+	 * server's SLAM (and with it the immunity) can't outlast it, whatever the client sends.
+	 */
+	public static int maxDiveTicks(ServerPlayer player) {
+		double speed = -PowerConfig.SLAM_SPEED;
+		double drop = Math.max(0.0, player.getY() - player.level().getMinY());
+		return (int) Math.ceil((SkillTree.slamAimRange(player) + PowerConfig.SLAM_GROUND_SEARCH) / speed)
+				+ (int) Math.ceil(drop / speed) + PowerConfig.SLAM_LAG_TICKS;
 	}
 
 	/**
@@ -75,7 +90,7 @@ public final class GroundSlamAbility {
 		Vec3 at = player.position();
 		state.lastSlamAt = at;
 		float damage = centerDamage(player);
-		double radius = PowerConfig.SLAM_RADIUS;
+		double radius = SkillTree.slamRadius(player);
 
 		Vec3 core = at.add(0, 0.5, 0);
 		for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(radius),

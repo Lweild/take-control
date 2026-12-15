@@ -14,6 +14,12 @@ public final class LevitationHooks {
 	public static volatile boolean localPlayerLevitating;
 	/** The local player is in a Ground Slam dive: no air control (see {@code PlayerFlyingSpeedMixin}). */
 	public static volatile boolean localPlayerSlamming;
+	/**
+	 * The local player's hover height while in HOVER (NaN otherwise). For a few ticks after a hit,
+	 * {@code LivingEntityGravityMixin} sets the vertical speed to exactly what keeps it there, before
+	 * the move: the server's knockback packet (or an explosion's) would otherwise bob it.
+	 */
+	public static volatile double localHoverY = Double.NaN;
 
 	/** Is this entity the local, client-side player and currently levitating? */
 	public static boolean isLocalLevitating(Entity entity) {

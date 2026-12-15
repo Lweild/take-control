@@ -18,15 +18,14 @@ import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.ExplosionDamageCalculator;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -48,6 +47,8 @@ public class ChargeRoundEntity extends Entity {
 	private static final double SPEED = 1.5;
 	private static final double HOMING = 0.12;
 	private static final int MAX_LIFE = 80;
+	/** Half the round's width: contact is the first touch of its 0.3 box, not of its centre line. */
+	private static final double RADIUS = 0.15;
 
 	/** The round has no model (NoopRenderer): it's drawn entirely by this trail. */
 	private static final DustParticleOptions CORE = new DustParticleOptions(0xFF5533, 1.8f);
@@ -112,38 +113,109 @@ public class ChargeRoundEntity extends Entity {
 
 		Entity target = level.getEntity(entityData.get(DATA_TARGET));
 		if (target != null && target.isAlive() && life > 2) {
-			Vec3 desired = target.getBoundingBox().getCenter().subtract(position()).normalize().scale(SPEED);
-			vel = vel.add(desired.subtract(vel).scale(HOMING)).normalize().scale(SPEED);
+			Vec3 toTarget = target.getBoundingBox().getCenter().subtract(position());
+			// Only steer toward a target still ahead: one it has passed (or grazed without touching)
+			// would swing the round round in a loop that reads as a ricochet.
+			if (toTarget.dot(vel) > 0) {
+				Vec3 desired = toTarget.normalize().scale(SPEED);
+				vel = vel.add(desired.subtract(vel).scale(HOMING)).normalize().scale(SPEED);
+			}
 		}
 
 		Vec3 start = position();
 		Vec3 end = start.add(vel);
+		setDeltaMovement(vel);
+		Contact contact = findContact(level, owner, start, end);
 
 		if (level instanceof ServerLevel serverLevel) {
-			BlockHitResult blockHit = level.clip(new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
-			Vec3 hitEnd = blockHit.getType() == HitResult.Type.MISS ? end : blockHit.getLocation();
-			EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(this, start, hitEnd,
-					getBoundingBox().expandTowards(vel).inflate(1.0),
-					e -> owner != null && Hitscan.canHit(owner, e), start.distanceToSqr(hitEnd) + 1.0);
-			if (entityHit != null) {
-				Entity victim = entityHit.getEntity();
-				if (owner instanceof Player player) {
+			if (contact != null) {
+				Entity victim = contact.entity();
+				if (victim != null && owner instanceof Player player && Hitscan.canHit(player, victim)) {
 					victim.invulnerableTime = 0;
 					victim.hurtServer(serverLevel, ModDamageTypes.weapon(serverLevel, player), directDamage);
 					// Otherwise the hit's immunity frames swallow most of the blast landing this same tick.
 					victim.invulnerableTime = 0;
 				}
-				explode(serverLevel, entityHit.getLocation(), owner);
+				explode(serverLevel, contact.point(), owner);
 				return;
 			}
-			if (blockHit.getType() != HitResult.Type.MISS || life > MAX_LIFE) {
-				explode(serverLevel, hitEnd, owner);
+			if (life > MAX_LIFE) {
+				explode(serverLevel, end, owner);
 				return;
 			}
+		} else if (contact != null) {
+			// Client: stop at the surface and wait for the server's detonation to remove the round.
+			// Predicting past it would draw the trail into the wall/mob, and the next server position
+			// (a tick behind) would pull it back out: a visible bounce.
+			setPos(contact.point());
+			return;
 		}
 
-		setDeltaMovement(vel);
 		setPos(end);
+	}
+
+	/**
+	 * First thing the round touches moving {@code start} to {@code end}: a collidable block or an
+	 * entity it {@linkplain #collidesWith collides with}, whichever comes first. The round's own width
+	 * counts, and a box the round already starts inside is a contact at {@code start} (vanilla's clip
+	 * misses those, letting the round fly on through). The entity is {@code null} for a block.
+	 * Shared by both sides, so the client stops the round exactly where the server detonates it.
+	 */
+	private Contact findContact(Level level, Entity owner, Vec3 start, Vec3 end) {
+		BlockHitResult blockHit = level.clip(new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
+		boolean hitBlock = blockHit.getType() != HitResult.Type.MISS;
+		Vec3 reach = hitBlock ? blockHit.getLocation() : end;
+		Entity best = null;
+		Vec3 bestPoint = null;
+		double bestDist = Double.MAX_VALUE;
+		if (owner != null) {
+			for (Entity e : level.getEntities(this, new AABB(start, reach).inflate(RADIUS + 1.0), e -> collidesWith(owner, e))) {
+				AABB box = e.getBoundingBox().inflate(RADIUS + e.getPickRadius());
+				Vec3 point = box.contains(start) ? start : box.clip(start, reach).orElse(null);
+				if (point == null) continue;
+				double dist = start.distanceToSqr(point);
+				if (dist < bestDist) {
+					best = e;
+					bestPoint = point;
+					bestDist = dist;
+				}
+			}
+		}
+		if (best != null) return new Contact(best, bestPoint);
+		return hitBlock ? new Contact(null, reach) : null;
+	}
+
+	/**
+	 * Does the round stop at {@code e}? Everything an aimed shot can hit ({@link Hitscan#canHit}:
+	 * mobs, players you may harm, your own seized mobs, armor stands, boats, minecarts, item frames...),
+	 * plus other players' Launch objects, which take no damage but are solid. Never the shooter, the
+	 * shooter's own Launch objects (they float right in front of the muzzle) or other Charge rounds.
+	 */
+	private static boolean collidesWith(Entity owner, Entity e) {
+		if (e instanceof LaunchedBlockEntity launched) {
+			return launched.isAlive() && launched.getOwnerId() != owner.getId();
+		}
+		return Hitscan.canHit(owner, e);
+	}
+
+	/** Where the round touched something; {@code entity} is {@code null} for a block. */
+	private record Contact(Entity entity, Vec3 point) {
+	}
+
+	/** Explosions (its own siblings' included) must not push the round: it would fly back at full speed. */
+	@Override
+	public boolean ignoreExplosion(Explosion explosion) {
+		return true;
+	}
+
+	/** Nothing pushes the round off its line; only its homing steers it. */
+	@Override
+	public void push(double x, double y, double z) {
+	}
+
+	@Override
+	public boolean isPushedByFluid() {
+		return false;
 	}
 
 	/**

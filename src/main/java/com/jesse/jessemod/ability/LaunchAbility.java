@@ -23,6 +23,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
+import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -98,13 +99,19 @@ public final class LaunchAbility {
 	// ---- Projectiles (shared by the client highlight and the server check) -----------
 
 	/**
-	 * Any projectile in the {@code jessemod:launchable_projectiles} tag can be caught, flying or
-	 * (arrows) stuck: arrows, fireballs, wither skulls, wind charges, snowballs, potions... Not
-	 * tridents (weapons someone owns) or ender pearls (someone's ride).
+	 * Anything in the {@code jessemod:launchable_projectiles} tag can be caught, flying or
+	 * (arrows, tridents) stuck: arrows, tridents, fireballs, wither skulls, wind charges, snowballs,
+	 * potions... and lit TNT (a {@link PrimedTnt}, not a projectile: its fuse stops while it's held).
+	 * Not ender pearls (someone's ride).
 	 */
 	public static boolean isPickableProjectile(Entity entity) {
-		return entity instanceof Projectile projectile && projectile.isAlive()
-				&& BuiltInRegistries.ENTITY_TYPE.wrapAsHolder(projectile.getType()).is(ModTags.LAUNCHABLE_PROJECTILES);
+		return (entity instanceof Projectile || entity instanceof PrimedTnt) && entity.isAlive()
+				&& BuiltInRegistries.ENTITY_TYPE.wrapAsHolder(entity.getType()).is(ModTags.LAUNCHABLE_PROJECTILES);
+	}
+
+	/** Where a catchable thing is checked from: a projectile's position (a stuck arrow's tip), lit TNT's middle. */
+	private static Vec3 catchPoint(Entity entity) {
+		return entity instanceof Projectile ? entity.position() : entity.getBoundingBox().getCenter();
 	}
 
 	/**
@@ -114,7 +121,7 @@ public final class LaunchAbility {
 	 */
 	public static boolean canSeeProjectile(Player player, Entity projectile) {
 		Vec3 eye = player.getEyePosition();
-		Vec3 at = projectile.position();
+		Vec3 at = catchPoint(projectile);
 		BlockHitResult hit = player.level().clip(new ClipContext(eye, at, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
 		if (hit.getType() == HitResult.Type.MISS) return true;
 		if (hit.getLocation().distanceToSqr(at) >= 0.75 * 0.75) return false;
@@ -135,9 +142,9 @@ public final class LaunchAbility {
 		double cosCone = Math.cos(Math.toRadians(PowerConfig.LAUNCH_ARROW_CONE_DEG));
 		Entity best = null;
 		double bestScore = Double.MAX_VALUE;
-		for (Projectile projectile : player.level().getEntitiesOfClass(Projectile.class,
+		for (Entity projectile : player.level().getEntities(player,
 				player.getBoundingBox().inflate(PowerConfig.LAUNCH_GRAB_RANGE), LaunchAbility::isPickableProjectile)) {
-			Vec3 to = projectile.position().subtract(eye);
+			Vec3 to = catchPoint(projectile).subtract(eye);
 			double dist = to.length();
 			if (dist > PowerConfig.LAUNCH_GRAB_RANGE || dist < 1.0E-3) continue;
 			double cos = to.dot(look) / dist;
@@ -218,7 +225,7 @@ public final class LaunchAbility {
 		int slot = freeSlot(held);
 		if (entityId >= 0) {
 			Entity entity = player.level().getEntity(entityId);
-			if (entity instanceof Projectile) {
+			if (entity instanceof Projectile || entity instanceof PrimedTnt) {
 				grabProjectile(player, state, entity, slot);
 			} else {
 				grabMob(player, state, entityId, slot);
@@ -232,15 +239,23 @@ public final class LaunchAbility {
 		ServerLevel level = player.level();
 		if (!isPickableProjectile(projectile)) return;
 		if (Unlocks.refuseIfLocked(player, Unlock.LAUNCH_PROJECTILES)) return;
-		if (player.getEyePosition().distanceTo(projectile.position()) > PowerConfig.LAUNCH_GRAB_RANGE + 2.0) return;
+		if (player.getEyePosition().distanceTo(catchPoint(projectile)) > PowerConfig.LAUNCH_GRAB_RANGE + 2.0) return;
 		if (!canSeeProjectile(player, projectile)) return;
 		if (!PowerManager.trySpendEnergy(player, state, SkillTree.launchCost(player))) return;
 
-		// Cancelling drops an arrow as an item, but only if it could have been picked up anyway (no
-		// duping skeleton arrows or creative / Infinity shots). Other projectiles just fizzle out.
-		ItemStack pickup = projectile instanceof AbstractArrow arrow && arrow.pickup == AbstractArrow.Pickup.ALLOWED
-				? arrow.getPickupItemStackOrigin().copyWithCount(1) : ItemStack.EMPTY;
-		LaunchedBlockEntity object = LaunchedBlockEntity.createProjectile(level, projectile, player, slot, pickup);
+		LaunchedBlockEntity object;
+		if (projectile instanceof PrimedTnt tnt) {
+			// The lit TNT itself goes away, so its fuse can't run out while it's held.
+			object = LaunchedBlockEntity.createTnt(level, tnt, player, slot);
+		} else {
+			// Cancelling drops an arrow (or a trident: the exact item, enchantments and all) as an item,
+			// but only if it could have been picked up anyway (no duping skeleton arrows, Drowned
+			// tridents or creative / Infinity shots). Other projectiles just fizzle out.
+			ItemStack pickup = projectile instanceof AbstractArrow arrow && arrow.pickup == AbstractArrow.Pickup.ALLOWED
+					? arrow.getPickupItemStackOrigin().copyWithCount(1) : ItemStack.EMPTY;
+			object = LaunchedBlockEntity.createProjectile(level, projectile, player, slot, pickup);
+		}
+		// Removing it also ends a Loyalty trident's flight home: the held object is now the only copy.
 		projectile.discard();
 		level.addFreshEntity(object);
 		state.heldIds.add(object.getId());
@@ -371,8 +386,8 @@ public final class LaunchAbility {
 			Vec3 dir;
 			if (target != null) {
 				dir = target.getBoundingBox().getCenter().subtract(object.center());
-			} else if (object.isProjectile()) {
-				// No glowing target: arrows fly in a straight line to exactly where the crosshair is
+			} else if (object.isProjectile() || object.isTnt()) {
+				// No glowing target: arrows (and lit TNT) fly in a straight line to exactly where the crosshair is
 				// (they're held off to the side, so the plain view direction would miss it).
 				if (crosshair == null) crosshair = crosshairPoint(player);
 				dir = crosshair.subtract(object.center());
@@ -400,7 +415,8 @@ public final class LaunchAbility {
 
 	/**
 	 * Blocks fly back and are placed where they came from (inventory blocks fly back into the
-	 * inventory); bodies dissolve; arrows drop, other projectiles fizzle. Energy is refunded.
+	 * inventory, lit TNT flies back and is placed as unlit TNT); bodies dissolve; arrows and
+	 * tridents drop, other projectiles fizzle. Energy is refunded.
 	 */
 	public static void cancel(ServerPlayer player) {
 		PowerState state = PowerManager.get(player);
@@ -436,10 +452,12 @@ public final class LaunchAbility {
 	 * Settle every object {@code player} holds (or that is flying back to them) in {@code level}
 	 * right now. Called when the player logs out, the server stops, or they change level:
 	 * Launch objects are never saved, so an inventory block waiting to tick home would be lost.
+	 * A thrown trident still in flight is settled too (into the inventory); other thrown objects
+	 * carry on (lit TNT still explodes where it lands, never on settling).
 	 */
 	public static void settleAll(ServerPlayer player, ServerLevel level) {
 		for (LaunchedBlockEntity object : level.getEntities(ModEntities.LAUNCHED_BLOCK,
-				e -> e.getOwnerId() == player.getId() && !e.isLaunched())) {
+				e -> e.getOwnerId() == player.getId() && (!e.isLaunched() || e.isTrident()))) {
 			object.settleNow(player);
 		}
 		PowerManager.get(player).heldIds.clear();

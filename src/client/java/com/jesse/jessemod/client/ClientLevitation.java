@@ -8,6 +8,7 @@ import com.jesse.jessemod.power.LevitationPhase;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.Unlock;
 import com.jesse.jessemod.power.Unlocks;
+import com.jesse.jessemod.skill.SkillTree;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -151,6 +152,7 @@ public final class ClientLevitation {
 		// Gravity is ours to control in every phase except a normal-speed fall.
 		LevitationHooks.localPlayerLevitating = phase.active() && !isNormalFall();
 		LevitationHooks.localPlayerSlamming = phase == LevitationPhase.SLAM;
+		LevitationHooks.localHoverY = phase == LevitationPhase.HOVER ? hoverY : Double.NaN;
 		applyPhysics(player);
 		drawSlamOutline(player);
 	}
@@ -167,7 +169,8 @@ public final class ClientLevitation {
 				target = Math.min(PowerConfig.LEVITATE_RISE_SPEED, Math.max(0.0, (capY - y) * 0.5));
 			}
 			case HOVER -> {
-				// Hold the release height, pulling back gently after a dash or a bump.
+				// Hold the release height, pulling back gently after a dash or a bump. (A hit doesn't
+				// move us at all: LivingEntityGravityMixin holds the height before the move, see LevitationHooks.localHoverY.)
 				target = Math.max(-0.2, Math.min(0.2, (hoverY - y) * 0.3));
 				easing = PowerConfig.LEVITATE_HOVER_EASING;
 			}
@@ -206,9 +209,10 @@ public final class ClientLevitation {
 	private static int slamStep;
 
 	private static final double SLAM_ARRIVE_ABOVE = 1.0;
-	/** How far below the dive's end the landing is looked for. */
-	private static final double SLAM_GROUND_SEARCH = 64.0;
-	private static final int SLAM_MAX_STEPS = 60;
+	/** How far below the dive's end the landing is looked for (shared: the server's dive time limit uses it too). */
+	private static final double SLAM_GROUND_SEARCH = PowerConfig.SLAM_GROUND_SEARCH;
+	/** Spare dive ticks past the farthest a dive can go (reach, then the ground search below it). */
+	private static final int SLAM_SPARE_STEPS = 4;
 
 	/**
 	 * Plans the dive at what's under the crosshair ({@link #aimedSpot}) by simulating it tick by
@@ -256,7 +260,9 @@ public final class ClientLevitation {
 		List<Vec3> path = new ArrayList<>();
 		// Arrive a little above the spot and drop onto it, rather than skimming the last edge.
 		Vec3 above = aim.add(0, Math.min(SLAM_ARRIVE_ABOVE, Math.max(0.0, (pos.y - aim.y) * 0.5)), 0);
-		for (int k = 0; k < SLAM_MAX_STEPS; k++) {
+		// Enough ticks for the longest dive there is (60 at the base 48-block reach, more with mastery).
+		int maxSteps = (int) Math.ceil((SkillTree.slamAimRange(player) + SLAM_GROUND_SEARCH) / speed) + SLAM_SPARE_STEPS;
+		for (int k = 0; k < maxSteps; k++) {
 			Vec3 to = above.subtract(pos);
 			if (to.lengthSqr() < 1.0E-4) return new Dive(path, pos, box, true, false);
 			Vec3 want = to.lengthSqr() <= speed * speed ? to : to.normalize().scale(speed);
@@ -282,7 +288,7 @@ public final class ClientLevitation {
 	 * What the dive aims at, under the crosshair: an enemy (its feet); a block's top or a liquid's
 	 * surface; the top of a low step (a side face at most a block below its top, with room above);
 	 * otherwise, for a side, the air just in front of it (past any vines), to drop down from.
-	 * Past {@link PowerConfig#SLAM_AIM_RANGE}, while looking below the horizon, the ground under the
+	 * Past {@link SkillTree#slamAimRange} (Defensive Mastery's mastery raises it), while looking below the horizon, the ground under the
 	 * far end of the aim line (that end itself is the fallback). A spot higher than our feet is flown to level, then dropped from. Null (straight
 	 * down) only for aiming at the sky or above us.
 	 */
@@ -290,7 +296,7 @@ public final class ClientLevitation {
 		Level level = player.level();
 		Vec3 eye = player.getEyePosition();
 		Vec3 view = player.getViewVector(1f);
-		Vec3 end = eye.add(view.scale(PowerConfig.SLAM_AIM_RANGE));
+		Vec3 end = eye.add(view.scale(SkillTree.slamAimRange(player)));
 		BlockHitResult hit = level.clip(new ClipContext(eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, player));
 		Vec3 reach = hit.getType() == HitResult.Type.MISS ? end : hit.getLocation();
 		EntityHitResult mob = ProjectileUtil.getEntityHitResult(player, eye, reach,
@@ -362,7 +368,7 @@ public final class ClientLevitation {
 		SlamPlan plan = phase == LevitationPhase.SLAM ? activePlan : planSlam(player);
 		if (plan == null || plan.landing() == null) return;
 		Vec3 at = plan.landing().add(0, 0.05, 0);
-		Gizmos.circle(at, (float) PowerConfig.SLAM_RADIUS, SLAM_OUTLINE);
+		Gizmos.circle(at, (float) SkillTree.slamRadius(player), SLAM_OUTLINE);
 		Gizmos.circle(at, 0.4f, SLAM_OUTLINE_CENTRE);
 	}
 
@@ -373,6 +379,7 @@ public final class ClientLevitation {
 		if (next.active()) mustLand = true;
 		LevitationHooks.localPlayerLevitating = next.active();
 		LevitationHooks.localPlayerSlamming = next == LevitationPhase.SLAM;
+		LevitationHooks.localHoverY = next == LevitationPhase.HOVER ? hoverY : Double.NaN;
 		ClientPlayNetworking.send(new ModPayloads.Levitate(next.ordinal()));
 	}
 
@@ -382,5 +389,6 @@ public final class ClientLevitation {
 		mustLand = false;
 		LevitationHooks.localPlayerLevitating = false;
 		LevitationHooks.localPlayerSlamming = false;
+		LevitationHooks.localHoverY = Double.NaN;
 	}
 }

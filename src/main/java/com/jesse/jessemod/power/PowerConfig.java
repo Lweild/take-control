@@ -131,9 +131,24 @@ public final class PowerConfig {
 	public static final float SLAM_COST = 20f;
 	/** Dive speed, blocks per tick (toward the aimed ground, then straight down). */
 	public static final double SLAM_SPEED = -2.0;
-	/** The slam dives at the ground under the crosshair if it's within this many blocks. */
+	/**
+	 * The slam dives at the ground under the crosshair if it's within this many blocks (base value:
+	 * Defensive Mastery's mastery raises it, see {@code SkillTree.slamAimRange}).
+	 */
 	public static final double SLAM_AIM_RANGE = 48.0;
-	/** Damage is one Charge round's blast (see GroundSlamAbility.centerDamage), over this radius. */
+	/** Damage is one Charge round's blast (see GroundSlamAbility.centerDamage), over this radius (base, see {@code SkillTree.slamRadius}). */
 	public static final double SLAM_RADIUS = 4.0;
 	public static final double SLAM_KNOCKBACK = 1.0;
+	/**
+	 * The player takes no damage at all (bar /kill and the void) through the whole dive and for this
+	 * many ticks after it ends, landed or not (see {@code LevitateAbility.allowDamage}).
+	 */
+	public static final int SLAM_INVULNERABLE_TICKS = 10;
+	/** How far below the aimed dive's end the landing is looked for (the client's plan and the server's dive time limit). */
+	public static final double SLAM_GROUND_SEARCH = 64.0;
+	/**
+	 * Spare ticks on top of the longest dive the server allows ({@code GroundSlamAbility.maxDiveTicks}),
+	 * for lag. Past that the server ends the dive with no blast, and the immunity with it.
+	 */
+	public static final int SLAM_LAG_TICKS = 40;
 }

@@ -21,15 +21,22 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.entity.projectile.arrow.ThrownTrident;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.AABB;
@@ -41,15 +48,19 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
  * Something held by Launch ({@link #getKind() kind}): a block torn out of the world, the body
- * of a weakened mob (which died when it was picked up), a caught projectile (arrow, fireball...),
- * or a block taken from the owner's inventory.
+ * of a weakened mob (which died when it was picked up), a caught projectile (arrow, trident,
+ * fireball...), a block taken from the owner's inventory, or caught lit TNT (its fuse is gone:
+ * it explodes only when it hits something after being thrown).
  * <p>
  * HELD: hovers in one of three slots around the owner's view.<br>
  * LAUNCHED: flies at its target (homing) and shatters on impact. Projectiles and dense objects
  * keep going through their target and hit mobs right behind it too (collateral).<br>
  * RETURNING: launch was cancelled; a world block flies home and re-places itself, an
  * inventory block flies back into the owner's inventory. A cancelled body just dissolves
- * (it's dead), a cancelled arrow drops as an item (if it could be picked up), other projectiles fizzle.
+ * (it's dead), a cancelled arrow or trident drops as an item (if it could be picked up), other
+ * projectiles fizzle, lit TNT flies home and is placed as unlit TNT.<br>
+ * A thrown trident drops as its item where it hits (same stack: nothing is lost or duplicated);
+ * thrown TNT explodes where it hits, credited to the owner.
  * <p>
  * Impact damage gets the owner's Launch skill bonuses (see {@link SkillTree#launchDamageMultiplier}).
  * A thrown fireball never explodes or sets fires: it hits like any other projectile.
@@ -67,6 +78,11 @@ public class LaunchedBlockEntity extends Entity {
 	/** A caught projectile: drawn by its own vanilla renderer (arrow, fireball, snowball...). */
 	public static final byte KIND_PROJECTILE = 2;
 	public static final byte KIND_INVENTORY_BLOCK = 3;
+	/**
+	 * Caught lit TNT: a block (the TNT block state, placed back unlit on cancel) drawn as a
+	 * blinking TNT entity (its type sits in the mob-type field), that explodes on impact.
+	 */
+	public static final byte KIND_TNT = 4;
 
 	private static final EntityDataAccessor<BlockState> DATA_BLOCK =
 			SynchedEntityData.defineId(LaunchedBlockEntity.class, EntityDataSerializers.BLOCK_STATE);
@@ -85,6 +101,9 @@ public class LaunchedBlockEntity extends Entity {
 			SynchedEntityData.defineId(LaunchedBlockEntity.class, EntityDataSerializers.BYTE);
 	private static final EntityDataAccessor<BlockPos> DATA_ORIGIN =
 			SynchedEntityData.defineId(LaunchedBlockEntity.class, EntityDataSerializers.BLOCK_POS);
+	/** A caught trident is enchanted: the client draws it with the glint (it never sees the item). */
+	private static final EntityDataAccessor<Boolean> DATA_FOIL =
+			SynchedEntityData.defineId(LaunchedBlockEntity.class, EntityDataSerializers.BOOLEAN);
 
 	private static final double BLOCK_HALF = 0.49;
 	private static final double HOMING = 0.35;
@@ -145,7 +164,22 @@ public class LaunchedBlockEntity extends Entity {
 		e.entityData.set(DATA_ORIGIN, projectile.blockPosition());
 		e.entityData.set(DATA_SLOT, (byte) slot);
 		e.returnStack = pickup;
+		if (projectile instanceof ThrownTrident trident) e.entityData.set(DATA_FOIL, trident.isFoil());
 		e.setPos(projectile.position());
+		return e;
+	}
+
+	/** Lit TNT caught out of the world (the caller removes it, fuse and all). Cancel puts it back as unlit TNT. */
+	public static LaunchedBlockEntity createTnt(Level level, PrimedTnt tnt, Player owner, int slot) {
+		LaunchedBlockEntity e = new LaunchedBlockEntity(ModEntities.LAUNCHED_BLOCK, level);
+		e.entityData.set(DATA_KIND, KIND_TNT);
+		// Always plain TNT, whatever block a summoned primed TNT showed: cancel places this block.
+		e.entityData.set(DATA_BLOCK, Blocks.TNT.defaultBlockState());
+		e.entityData.set(DATA_MOB_TYPE, BuiltInRegistries.ENTITY_TYPE.getId(EntityTypes.TNT));
+		e.entityData.set(DATA_OWNER, owner.getId());
+		e.entityData.set(DATA_ORIGIN, tnt.blockPosition());
+		e.entityData.set(DATA_SLOT, (byte) slot);
+		e.setPos(tnt.position());
 		return e;
 	}
 
@@ -193,6 +227,7 @@ public class LaunchedBlockEntity extends Entity {
 		builder.define(DATA_MODE, MODE_HELD);
 		builder.define(DATA_SLOT, (byte) 0);
 		builder.define(DATA_ORIGIN, BlockPos.ZERO);
+		builder.define(DATA_FOIL, false);
 	}
 
 	// ---- Accessors ------------------------------------------------------------
@@ -205,7 +240,7 @@ public class LaunchedBlockEntity extends Entity {
 		return entityData.get(DATA_KIND);
 	}
 
-	/** The entity type drawn for this object (the body's mob, or the projectile), or null if it's a block. */
+	/** The entity type drawn for this object (the body's mob, the projectile, or lit TNT), or null if it's a block. */
 	public EntityType<?> getBodyType() {
 		int id = entityData.get(DATA_MOB_TYPE);
 		return id < 0 ? null : BuiltInRegistries.ENTITY_TYPE.byId(id);
@@ -221,6 +256,20 @@ public class LaunchedBlockEntity extends Entity {
 
 	public boolean isFromInventory() {
 		return getKind() == KIND_INVENTORY_BLOCK;
+	}
+
+	/** A caught trident that was enchanted (drawn with the glint). */
+	public boolean isFoil() {
+		return entityData.get(DATA_FOIL);
+	}
+
+	public boolean isTnt() {
+		return getKind() == KIND_TNT;
+	}
+
+	/** A caught trident: it drops as its item wherever it ends up, so it's never lost. */
+	public boolean isTrident() {
+		return isProjectile() && getBodyType() == EntityTypes.TRIDENT;
 	}
 
 	/** Projectiles and dense objects punch through their target and also hit mobs right behind it. */
@@ -282,7 +331,8 @@ public class LaunchedBlockEntity extends Entity {
 
 	/**
 	 * Cancel: a world block flies home and becomes a block again, an inventory block flies back
-	 * into the owner's inventory, a body simply dissolves, a projectile drops (an arrow, as an item) or fizzles.
+	 * into the owner's inventory, a body simply dissolves, a projectile drops (an arrow or trident, as an
+	 * item) or fizzles, lit TNT flies home and becomes an unlit TNT block (never explodes).
 	 */
 	public void cancel() {
 		if (isBody()) {
@@ -355,6 +405,9 @@ public class LaunchedBlockEntity extends Entity {
 		setDeltaMovement(next.subtract(current));
 		setPos(next.x, next.y - halfHeight(), next.z);
 
+		if (level.isClientSide() && isTnt() && random.nextInt(4) == 0) {
+			level.addParticle(ParticleTypes.SMOKE, next.x, next.y + 0.6, next.z, 0, 0.02, 0);
+		}
 		if (level.isClientSide() && random.nextInt(3) == 0) {
 			double r = Math.max(0.3, bodyWidth() * 0.4);
 			level.addParticle(ParticleTypes.REVERSE_PORTAL,
@@ -372,12 +425,23 @@ public class LaunchedBlockEntity extends Entity {
 		Vec3 home = Vec3.atBottomCenterOf(getOrigin());
 		Vec3 toHome = home.subtract(position());
 		double dist = toHome.length();
-		if (dist <= RETURN_SPEED || flightTicks > MAX_RETURN_TICKS) {
-			setPos(home);
-			if (level instanceof ServerLevel serverLevel) placeBack(serverLevel);
+		Vec3 step = dist > 0 ? toHome.scale(RETURN_SPEED / dist) : Vec3.ZERO;
+		if (level instanceof ServerLevel serverLevel && dist > RETURN_SPEED && flightTicks <= MAX_RETURN_TICKS
+				&& !serverLevel.isPositionEntityTicking(BlockPos.containing(center().add(step)))) {
+			// The way home leaves the entity-ticking range (the owner carried it far off): settle it now.
+			placeBack(serverLevel);
 			return;
 		}
-		Vec3 step = toHome.scale(RETURN_SPEED / dist);
+		if (dist <= RETURN_SPEED || flightTicks > MAX_RETURN_TICKS) {
+			if (level instanceof ServerLevel serverLevel) {
+				// Only jump home if it's loaded; otherwise placeBack settles it where it is.
+				if (serverLevel.isLoaded(getOrigin())) setPos(home);
+				placeBack(serverLevel);
+			} else {
+				setPos(home);
+			}
+			return;
+		}
 		setDeltaMovement(step);
 		setPos(position().add(step));
 	}
@@ -424,25 +488,36 @@ public class LaunchedBlockEntity extends Entity {
 	/**
 	 * The owner is leaving (logout, server stop, level change) and this entity is never saved,
 	 * so it can't wait to tick: settle it now. Inventory blocks go straight back into the
-	 * inventory (before the player is saved), world blocks are re-placed, projectiles drop, bodies dissolve.
+	 * inventory (before the player is saved), world blocks and lit TNT (unlit now) are re-placed,
+	 * projectiles drop, bodies dissolve. A trident (held or still in flight) goes into the owner's
+	 * inventory: dropped where nobody is, it could despawn.
 	 */
 	public void settleNow(ServerPlayer owner) {
 		if (!(level() instanceof ServerLevel serverLevel) || isRemoved()) return;
 		switch (getKind()) {
 			case KIND_BODY -> dissolve();
-			case KIND_PROJECTILE -> dropProjectile();
-			case KIND_INVENTORY_BLOCK -> {
-				if (!returnStack.isEmpty() && !owner.getInventory().add(returnStack)) {
-					owner.drop(returnStack, false);
+			case KIND_PROJECTILE -> {
+				if (isTrident()) {
+					giveBack(owner);
+				} else {
+					dropProjectile();
 				}
-				returnStack = ItemStack.EMPTY;
-				discard();
 			}
+			case KIND_INVENTORY_BLOCK -> giveBack(owner);
 			default -> placeBack(serverLevel);
 		}
 	}
 
-	/** A cancelled arrow falls out of the air as an item (if it could be picked up at all); other projectiles fizzle. Server only. */
+	/** {@link #returnStack} straight into the owner's inventory (dropped at their feet if full); then gone. */
+	private void giveBack(ServerPlayer owner) {
+		if (!returnStack.isEmpty() && !owner.getInventory().add(returnStack)) {
+			owner.drop(returnStack, false);
+		}
+		returnStack = ItemStack.EMPTY;
+		discard();
+	}
+
+	/** A cancelled arrow or trident falls out of the air as an item (if it could be picked up at all); other projectiles fizzle. Server only. */
 	private void dropProjectile() {
 		if (!(level() instanceof ServerLevel serverLevel) || isRemoved()) return;
 		Vec3 c = center();
@@ -451,11 +526,16 @@ public class LaunchedBlockEntity extends Entity {
 		discard();
 	}
 
-	/** Re-place the block at its origin (or just above it if something now occupies that spot). */
+	/**
+	 * Re-place the block at its origin (or just above it if something now occupies that spot).
+	 * TNT skips spots next to redstone power, which would light it again; if there's nowhere to
+	 * put it, TNT drops as an item instead of shattering.
+	 */
 	private void placeBack(ServerLevel level) {
 		BlockState state = getBlockState();
 		for (int up = 0; up <= 3; up++) {
 			BlockPos pos = getOrigin().above(up);
+			if (isTnt() && level.hasNeighborSignal(pos)) continue;
 			if (level.getBlockState(pos).canBeReplaced() && level.isUnobstructed(state, pos, CollisionContext.empty())) {
 				level.setBlockAndUpdate(pos, state);
 				level.playSound(null, pos, state.getSoundType().getPlaceSound(), SoundSource.BLOCKS, 1.0f, 0.9f);
@@ -464,6 +544,11 @@ public class LaunchedBlockEntity extends Entity {
 				discard();
 				return;
 			}
+		}
+		if (isTnt()) {
+			returnStack = new ItemStack(Items.TNT);
+			dropProjectile();
+			return;
 		}
 		shatter(); // nowhere to put it
 	}
@@ -492,14 +577,20 @@ public class LaunchedBlockEntity extends Entity {
 				return;
 			}
 			if (blockHit.getType() != HitResult.Type.MISS) {
-				setPos(hitEnd.x, hitEnd.y - halfHeight(), hitEnd.z);
-				shatter();
+				// Lit TNT goes off just in front of the face it hit, not inside the block.
+				Vec3 at = isTnt() ? hitEnd.subtract(vel.normalize().scale(0.5)) : hitEnd;
+				setPos(at.x, at.y - halfHeight(), at.z);
+				impact(serverLevel, owner);
 				return;
 			}
-			if (flightTicks > PowerConfig.LAUNCH_MAX_FLIGHT_TICKS) {
-				shatter();
+			// Past the entity-ticking range this (noSave) entity would freeze and later vanish with
+			// whatever it carries (a trident's item): end the flight here instead, where it's still ticking.
+			if (flightTicks > PowerConfig.LAUNCH_MAX_FLIGHT_TICKS || !serverLevel.isPositionEntityTicking(BlockPos.containing(end))) {
+				impact(serverLevel, owner);
 				return;
 			}
+		} else if (isTnt()) {
+			level.addParticle(ParticleTypes.SMOKE, start.x, start.y + 0.5, start.z, 0, 0, 0);
 		} else if (isProjectile()) {
 			level.addParticle(ParticleTypes.CRIT, start.x, start.y, start.z, 0, 0, 0);
 		} else if (isBody()) {
@@ -536,6 +627,12 @@ public class LaunchedBlockEntity extends Entity {
 	}
 
 	private void hitEntity(ServerLevel level, Entity victim, Player owner, Vec3 vel) {
+		if (isTnt()) {
+			// No impact damage: the blast does the work.
+			setPos(victim.getX(), victim.getY() + victim.getBbHeight() * 0.5 - halfHeight(), victim.getZ());
+			explode(level, owner);
+			return;
+		}
 		DamageSource source = ModDamageTypes.launch(level, this, owner != null ? owner : this);
 		damage(level, victim, source, impactDamage(owner), vel, 1.0);
 		if (piercesTarget() && owner != null) {
@@ -581,11 +678,49 @@ public class LaunchedBlockEntity extends Entity {
 		}
 	}
 
-	/** Break apart on impact (blocks: block particles and break sound; bodies: a burst). Server only. */
+	/** A thrown object ends its flight: lit TNT explodes, anything else shatters. Server only. */
+	private void impact(ServerLevel level, Player owner) {
+		if (isTnt()) {
+			explode(level, owner);
+		} else {
+			shatter();
+		}
+	}
+
+	/**
+	 * Thrown TNT goes off like vanilla TNT (power 4, breaks blocks per the TNT gamerules; nothing
+	 * if {@code tntExplodes} is off), the blast credited to the owner.
+	 */
+	private void explode(ServerLevel level, Player owner) {
+		if (isRemoved()) return;
+		Vec3 c = center();
+		if (level.getGameRules().get(GameRules.TNT_EXPLODES)) {
+			level.explode(this, level.damageSources().explosion(this, owner), null, c.x, c.y, c.z,
+					TNT_EXPLOSION_POWER, false, Level.ExplosionInteraction.TNT);
+		} else {
+			level.sendParticles(ParticleTypes.POOF, c.x, c.y, c.z, 10, 0.3, 0.3, 0.3, 0.02);
+		}
+		discard();
+	}
+
+	/** Vanilla TNT's explosion power. */
+	private static final float TNT_EXPLOSION_POWER = 4.0f;
+
+	/**
+	 * Break apart on impact (blocks: block particles and break sound; bodies: a burst). A trident
+	 * drops as its item (a Loyalty one flies back to the thrower). Server only. Lit TNT doesn't come here: it explodes in {@link #impact},
+	 * or drops as an item when {@link #placeBack} finds no room.
+	 */
 	public void shatter() {
 		if (!(level() instanceof ServerLevel serverLevel) || isRemoved()) return;
 		Vec3 c = center();
-		if (isProjectile()) {
+		if (isTrident()) {
+			// The real item, where it hit (backed off the surface a little): pick it up again like a thrown one.
+			Vec3 vel = getDeltaMovement();
+			Vec3 at = vel.lengthSqr() > 1.0E-6 ? c.subtract(vel.normalize().scale(0.4)) : c;
+			if (!returnLoyalTrident(serverLevel, at)) dropReturnStack(serverLevel, at);
+			serverLevel.playSound(null, c.x, c.y, c.z, SoundEvents.TRIDENT_HIT, SoundSource.PLAYERS, 1.0f, 1.0f);
+		} else if (isProjectile()) {
 			serverLevel.sendParticles(ParticleTypes.CRIT, c.x, c.y, c.z, 10, 0.2, 0.2, 0.2, 0.2);
 			serverLevel.playSound(null, c.x, c.y, c.z, SoundEvents.ARROW_HIT, SoundSource.PLAYERS, 1.0f, 0.8f);
 		} else if (isBody()) {
@@ -602,6 +737,26 @@ public class LaunchedBlockEntity extends Entity {
 			serverLevel.playSound(null, c.x, c.y, c.z, SoundEvents.ANVIL_LAND, SoundSource.PLAYERS, 0.6f, 0.6f);
 		}
 		discard();
+	}
+
+	/**
+	 * A thrown-back Loyalty trident comes home like a vanilla one: a real {@link ThrownTrident}
+	 * carrying {@link #returnStack}, owned by the thrower and already returning (no physics, as after
+	 * a vanilla hit), so it flies back and is picked up by them. False (nothing spawned) if the stack
+	 * has no Loyalty or the thrower isn't around to return to; the caller drops the item instead.
+	 */
+	private boolean returnLoyalTrident(ServerLevel level, Vec3 at) {
+		if (returnStack.isEmpty()) return false;
+		if (!(level.getEntity(getOwnerId()) instanceof ServerPlayer owner) || !owner.isAlive() || owner.isSpectator()) return false;
+		if (EnchantmentHelper.getTridentReturnToOwnerAcceleration(level, returnStack, owner) <= 0) return false;
+		ThrownTrident trident = new ThrownTrident(level, owner, returnStack);
+		trident.pickup = AbstractArrow.Pickup.ALLOWED;
+		trident.setNoPhysics(true);
+		trident.setPos(at.x, at.y - trident.getBbHeight() * 0.5, at.z);
+		trident.setDeltaMovement(Vec3.ZERO);
+		if (!level.addFreshEntity(trident)) return false;
+		returnStack = ItemStack.EMPTY;
+		return true;
 	}
 
 	/** A cancelled body fades away: it was already dead. Server only. */

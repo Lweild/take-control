@@ -37,7 +37,7 @@ public enum SkillNode implements StringRepresentable {
 	EVADE(SkillBranch.DEFENSIVE, 1, 3, "evade"),
 	/** Evade (and parry) cost -10 / 20 / 30%, and each one gives back 3 / 6 / 10% of max ammo. */
 	EVADE_MASTERY(SkillBranch.DEFENSIVE, 2, 3, "evade_mastery"),
-	/** Projectiles flying at you are 20 / 40 / 60% slower. */
+	/** Projectiles within 10 blocks of the player (any direction) are 20 / 40 / 60% slower. */
 	PROJECTILE_SLOW(SkillBranch.DEFENSIVE, 3, 3, "projectile_slow"),
 	/** Unlocks the Shield: 25 / 35 / 45 durability. */
 	SHIELD(SkillBranch.DEFENSIVE, 4, 3, "shield"),

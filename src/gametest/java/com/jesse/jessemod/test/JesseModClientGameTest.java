@@ -4,6 +4,7 @@ import com.jesse.jessemod.ability.EvadeAbility;
 import com.jesse.jessemod.ability.GroundSlamAbility;
 import com.jesse.jessemod.ability.LaunchAbility;
 import com.jesse.jessemod.ability.LevitateAbility;
+import com.jesse.jessemod.ability.SeizeAbility;
 import com.jesse.jessemod.ability.ShieldAbility;
 import com.jesse.jessemod.client.ClientAbilityController;
 import com.jesse.jessemod.client.ClientFormWheel;
@@ -20,6 +21,7 @@ import com.jesse.jessemod.entity.LaunchDamage;
 import com.jesse.jessemod.entity.ChargeRoundEntity;
 import com.jesse.jessemod.entity.LaunchedBlockEntity;
 import com.jesse.jessemod.item.ServiceWeaponItem;
+import com.jesse.jessemod.mixin.AbstractArrowAccessor;
 import com.jesse.jessemod.network.ModPayloads;
 import com.jesse.jessemod.power.Hitscan;
 import com.jesse.jessemod.power.LevitationPhase;
@@ -31,6 +33,7 @@ import com.jesse.jessemod.power.Unlocks;
 import com.jesse.jessemod.power.WeaponForm;
 import com.jesse.jessemod.registry.ModAttachments;
 import com.jesse.jessemod.registry.ModComponents;
+import com.jesse.jessemod.registry.ModEntities;
 import com.jesse.jessemod.soulbound.Binding;
 import com.jesse.jessemod.soulbound.Soulbound;
 import com.jesse.jessemod.registry.ModItems;
@@ -43,6 +46,8 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.WinScreen;
@@ -52,29 +57,43 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.arrow.Arrow;
+import net.minecraft.world.entity.projectile.arrow.ThrownTrident;
+import net.minecraft.world.entity.vehicle.boat.Boat;
 import net.minecraft.world.entity.monster.zombie.Husk;
+import net.minecraft.world.entity.monster.skeleton.Skeleton;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -83,6 +102,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * End-to-end check of every power, driven through the real inputs:
@@ -112,15 +132,22 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		tests.put("firing", this::testFiringAndAiming);
 		tests.put("formwheel", this::testFormWheel);
 		tests.put("formdamage", this::testFormDamage);
+		tests.put("chargecontact", this::testChargeContact);
 		tests.put("headshots", this::testHeadshots);
 		tests.put("launch", this::testLaunch);
+		tests.put("tridentcatch", this::testTridentCatch);
+		tests.put("tntcatch", this::testTntCatch);
 		tests.put("seize", this::testSeize);
 		tests.put("evade", this::testEvade);
 		tests.put("shield", this::testShield);
+		tests.put("stasisfield", this::testStasisField);
 		tests.put("evadestep", this::testEvadeStepUp);
 		tests.put("levitate", this::testLevitate);
 		tests.put("levitatewater", this::testLevitateFromWater);
 		tests.put("slam", this::testSlamAccuracy);
+		tests.put("hoverhit", this::testHoverHit);
+		tests.put("slaminvuln", this::testSlamInvulnerable);
+		tests.put("slammastery", this::testSlamMastery);
 		tests.put("soulbound", this::testSoulbound); // late: it dies and respawns
 		tests.put("hud", this::testHudScreens);
 		tests.put("hudeditor", this::testHudEditor);
@@ -131,8 +158,9 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 	/** Shorthands for several tests at once. */
 	private static final Map<String, List<String>> GROUPS = Map.of(
 			"skills", List.of("locks", "skilltree", "buypoints", "mastery"),
-			"weapon", List.of("firing", "formwheel", "formdamage", "headshots"),
-			"abilities", List.of("launch", "seize", "evade", "evadestep", "shield", "levitate", "levitatewater", "slam", "parrytransfer"));
+			"weapon", List.of("firing", "formwheel", "formdamage", "chargecontact", "headshots"),
+			"abilities", List.of("launch", "tridentcatch", "tntcatch", "seize", "evade", "evadestep", "shield", "stasisfield",
+					"levitate", "levitatewater", "slam", "hoverhit", "slaminvuln", "slammastery", "parrytransfer"));
 
 	/** The tests named by {@code -Ptests=...}, or all of them; unknown names fail before the world loads. */
 	private Set<String> selectedTests(Set<String> known) {
@@ -158,6 +186,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 		// Reset the isolated test profile even after an interrupted editor run, before any screenshots.
 		ctx.runOnClient(mc -> check(new HudLayout().save(), "initialize test HUD defaults"));
+		registerChargeTracker();
 		try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
 			server = world.getServer();
 			// Keep the test window silent: master volume at 0%.
@@ -177,7 +206,14 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 				if (!selected.contains(test.getKey())) continue;
 				System.out.println("[jessemod] gametest: " + test.getKey());
 				resetBetweenTests(ctx);
-				test.getValue().run(ctx);
+				try {
+					test.getValue().run(ctx);
+				} catch (Throwable failure) {
+					// Print it now: closing the world after a failure has been seen to hang, hiding it.
+					System.out.println("[jessemod] gametest " + test.getKey() + " FAILED: " + failure);
+					failure.printStackTrace(System.out);
+					throw failure;
+				}
 			}
 		}
 	}
@@ -2722,5 +2758,625 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		clearArena();
 
 		server.runCommand("effect give @a minecraft:resistance infinite 255 true");
+	}
+
+	// ---- Charge rounds: first contact, no ricochet (BUG-25) -----------------------
+
+	/** Server samples of every Charge round, one per server tick: {position, velocity}. */
+	private static final Map<Integer, List<Vec3[]>> chargeTracks = new ConcurrentHashMap<>();
+	/** Where each Charge round was when it was removed (the start of its detonation tick). */
+	private static final Map<Integer, Vec3[]> chargeRemovals = new ConcurrentHashMap<>();
+	private static volatile boolean trackCharge;
+
+	private static void registerChargeTracker() {
+		ServerTickEvents.END_SERVER_TICK.register(s -> {
+			if (!trackCharge) return;
+			for (ServerLevel level : s.getAllLevels()) {
+				for (ChargeRoundEntity round : level.getEntities(ModEntities.CHARGE_ROUND, e -> !e.isRemoved())) {
+					chargeTracks.computeIfAbsent(round.getId(), id -> Collections.synchronizedList(new ArrayList<>()))
+							.add(new Vec3[] {round.position(), round.getDeltaMovement()});
+				}
+			}
+		});
+		ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
+			if (trackCharge && entity instanceof ChargeRoundEntity round) {
+				chargeRemovals.put(round.getId(), new Vec3[] {round.position(), round.getDeltaMovement()});
+			}
+		});
+	}
+
+	/**
+	 * Hold the trigger for {@code holdTicks} (12: one round, 24: two, 40: three), release, and
+	 * record every round until all are gone. Returns the rounds' ids.
+	 */
+	private Set<Integer> fireChargeTracked(ClientGameTestContext ctx, int holdTicks) {
+		refill();
+		chargeTracks.clear();
+		chargeRemovals.clear();
+		trackCharge = true;
+		ctx.getInput().holdMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(holdTicks);
+		ctx.getInput().releaseMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(30); // a round reaching 10 blocks takes ~7 ticks
+		trackCharge = false;
+		Set<Integer> ids = new HashSet<>(chargeTracks.keySet());
+		ids.addAll(chargeRemovals.keySet());
+		check(server.computeOnServer(s -> player(s).level().getEntities(ModEntities.CHARGE_ROUND, e -> true).isEmpty()),
+				"every Charge round should have detonated");
+		ctx.waitTicks(20); // fire cooldown before the next shot
+		return ids;
+	}
+
+	/**
+	 * Checks one round's flight north (-Z) at a surface facing south at {@code faceZ}: it always
+	 * flew north, never moved back, never got past the surface, and its last position was within a
+	 * tick's move of it (the contact, where it went off, lies between that position and the next).
+	 */
+	private void checkRoundStoppedAt(int id, double faceZ, String what) {
+		List<Vec3[]> samples = chargeTracks.getOrDefault(id, List.of());
+		Vec3[] removal = chargeRemovals.get(id);
+		check(removal != null, what + ": round " + id + " should have been removed (detonated)");
+		List<Vec3[]> path = new ArrayList<>(samples);
+		path.add(removal);
+		for (int i = 0; i < path.size(); i++) {
+			Vec3 pos = path.get(i)[0];
+			Vec3 vel = path.get(i)[1];
+			check(vel.z < -1.0, what + ": round " + id + " should keep flying north, velocity " + vel + " at tick " + i);
+			check(pos.z >= faceZ, what + ": round " + id + " got past the surface at z " + faceZ + ": " + pos);
+			if (i > 0) {
+				double moved = path.get(i - 1)[0].z - pos.z;
+				// The removal record repeats the last sample (same tick's start position).
+				check(moved > 1.0 || (i == path.size() - 1 && Math.abs(moved) < 1.0E-9),
+						what + ": round " + id + " should only move north, moved " + moved + " at tick " + i);
+			}
+		}
+		double gap = removal[0].z - faceZ;
+		check(gap <= 1.5 + 0.2, what + ": round " + id + " should detonate on first contact, it went off " + gap
+				+ " blocks (more than a tick's move) short of the surface");
+	}
+
+	/** Charge rounds detonate on first contact with a wall or a non-living object, at any range and round count. */
+	private void testChargeContact(ClientGameTestContext ctx) {
+		setForm(ctx, WeaponForm.CHARGE);
+		// Walls at 3, 5 and 8 blocks: first contact after ~1, 3 and 5 ticks (the reported bounce was ~3).
+		for (int d : new int[] {3, 5, 8}) {
+			clearArena();
+			fill(-3, 0, -d, 3, 3, -d, "minecraft:stone");
+			double faceZ = base.getZ() - d + 1;
+			ctx.getInput().lookAt(base.offset(0, 1, -d));
+			ctx.waitTicks(3);
+			Set<Integer> ids = fireChargeTracked(ctx, 12);
+			check(ids.size() == 1, "a 1-round shot should fire 1 round, fired " + ids.size());
+			for (int id : ids) checkRoundStoppedAt(id, faceZ, "1 round at a wall " + d + " blocks away");
+		}
+		// 2 and 3 rounds at the 5-block wall: their blasts (7 / 11 blocks) must not throw each other back.
+		for (int[] shot : new int[][] {{24, 2}, {40, 3}}) {
+			clearArena();
+			fill(-3, 0, -5, 3, 3, -5, "minecraft:stone");
+			ctx.getInput().lookAt(base.offset(0, 1, -5));
+			ctx.waitTicks(3);
+			Set<Integer> ids = fireChargeTracked(ctx, shot[0]);
+			check(ids.size() == shot[1], "a " + shot[1] + "-round shot should fire " + shot[1] + " rounds, fired " + ids.size());
+			for (int id : ids) checkRoundStoppedAt(id, base.getZ() - 4, shot[1] + " rounds at a wall 5 blocks away");
+		}
+
+		// Non-living objects stop it too: an armor stand and a boat, 6 blocks out, open field behind them.
+		for (String kind : List.of("armor stand", "boat")) {
+			clearArena();
+			Vec3 at = floorPos(0, -6);
+			int objectId = server.computeOnServer(s -> {
+				ServerLevel level = player(s).level();
+				Entity object = kind.equals("boat") ? EntityTypes.OAK_BOAT.create(level, EntitySpawnReason.COMMAND)
+						: EntityTypes.ARMOR_STAND.create(level, EntitySpawnReason.COMMAND);
+				object.snapTo(at.x, at.y, at.z, 0f, 0f);
+				level.addFreshEntity(object);
+				return object.getId();
+			});
+			ctx.waitTicks(3);
+			AABB box = server.computeOnServer(s -> player(s).level().getEntity(objectId).getBoundingBox());
+			ctx.runOnClient(mc -> mc.player.lookAt(EntityAnchorArgument.Anchor.EYES, box.getCenter()));
+			ctx.waitTicks(3);
+			Set<Integer> ids = fireChargeTracked(ctx, 12);
+			check(ids.size() == 1, "a 1-round shot should fire 1 round, fired " + ids.size());
+			// The round's box (0.15 out from its centre) touches the object's south side.
+			for (int id : ids) checkRoundStoppedAt(id, box.maxZ + 0.15 - 1.0E-3, "1 round at " + kind);
+			if (kind.equals("armor stand")) {
+				check(server.computeOnServer(s -> player(s).level().getEntity(objectId) == null),
+						"the Charge blast should break the armor stand it hit");
+			}
+		}
+
+		// A blast never pushes a round (vanilla's explosion knockback used to send it back at full speed).
+		Vec3 after = server.computeOnServer(s -> {
+			ServerPlayer p = player(s);
+			ServerLevel level = p.level();
+			Vec3 at = new Vec3(base.getX() + 0.5, base.getY() + 6, base.getZ() - 6.5);
+			ChargeRoundEntity round = ChargeRoundEntity.create(level, p, at, new Vec3(1, 0, 0), null, 1f, 1f, 1f);
+			level.addFreshEntity(round);
+			level.explode(null, at.x - 1.0, at.y, at.z, 3f, Level.ExplosionInteraction.NONE);
+			Vec3 v = round.getDeltaMovement();
+			round.discard();
+			return v;
+		});
+		check(after.distanceTo(new Vec3(1.5, 0, 0)) < 1.0E-6, "an explosion must not push a Charge round, velocity " + after);
+		setForm(ctx, WeaponForm.GRIP);
+		clearArena();
+	}
+
+	// ---- Catch: tridents and lit TNT -------------------------------------------
+
+	/** Every trident copy anywhere near: flying, lying, caught, or in the player's inventory. */
+	private int tridentCopies(MinecraftServer s) {
+		ServerPlayer p = player(s);
+		ServerLevel level = p.level();
+		AABB area = p.getBoundingBox().inflate(96);
+		int n = level.getEntitiesOfClass(ThrownTrident.class, area, e -> e.isAlive()).size();
+		n += level.getEntitiesOfClass(ItemEntity.class, area, i -> i.isAlive() && i.getItem().is(Items.TRIDENT))
+				.stream().mapToInt(i -> i.getItem().getCount()).sum();
+		n += level.getEntitiesOfClass(LaunchedBlockEntity.class, area, e -> e.isAlive() && e.isTrident()).size();
+		for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+			if (p.getInventory().getItem(i).is(Items.TRIDENT)) n += p.getInventory().getItem(i).getCount();
+		}
+		return n;
+	}
+
+	/** A named, worn trident with one enchantment, thrown by nobody, dropped 3 blocks north; returns its id. */
+	private int spawnTrident(ResourceKey<Enchantment> enchantment, int level, String name) {
+		return server.computeOnServer(s -> {
+			ServerLevel world = player(s).level();
+			ItemStack stack = new ItemStack(Items.TRIDENT);
+			stack.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(enchantment), level);
+			stack.set(DataComponents.CUSTOM_NAME, Component.literal(name));
+			stack.setDamageValue(5);
+			Vec3 at = floorPos(0, -3);
+			ThrownTrident trident = new ThrownTrident(world, at.x, at.y + 0.3, at.z, stack);
+			trident.pickup = AbstractArrow.Pickup.ALLOWED;
+			world.addFreshEntity(trident);
+			return trident.getId();
+		});
+	}
+
+	/** Is {@code stack} the test trident: same name, wear and enchantment level? */
+	private static boolean isTestTrident(MinecraftServer s, ItemStack stack, ResourceKey<Enchantment> enchantment, int level, String name) {
+		var holder = player(s).level().registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(enchantment);
+		return stack.is(Items.TRIDENT) && name.equals(stack.getHoverName().getString()) && stack.getDamageValue() == 5
+				&& EnchantmentHelper.getItemEnchantmentLevel(holder, stack) == level;
+	}
+
+	private int testTridentsIn(MinecraftServer s, double radius, ResourceKey<Enchantment> enchantment, int level, String name) {
+		ServerPlayer p = player(s);
+		int n = p.level().getEntitiesOfClass(ItemEntity.class, p.getBoundingBox().inflate(radius),
+				i -> i.isAlive() && isTestTrident(s, i.getItem(), enchantment, level, name)).size();
+		Inventory inv = p.getInventory();
+		for (int i = 0; i < inv.getContainerSize(); i++) {
+			if (isTestTrident(s, inv.getItem(i), enchantment, level, name)) n += inv.getItem(i).getCount();
+		}
+		return n;
+	}
+
+	private void catchTrident(ClientGameTestContext ctx, int tridentId) {
+		ctx.getInput().lookAt(base.offset(0, 0, -3));
+		ctx.waitTicks(15); // let it land
+		check(ctx.computeOnClient(mc -> ClientAbilityController.highlightedProjectile() != null
+				&& ClientAbilityController.highlightedProjectile().getId() == tridentId), "a trident nearby should be highlighted for Catch");
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isTrident()), "Launch should catch the trident");
+		check(server.computeOnServer(s -> player(s).level().getEntity(tridentId) == null), "the real trident should be gone once caught");
+		check(server.computeOnServer(this::tridentCopies) == 1, "catching must not copy the trident");
+	}
+
+	/** Catch a trident and throw it back: one copy throughout, the item (name, wear, enchantments) kept; Loyalty comes home. */
+	private void testTridentCatch(ClientGameTestContext ctx) {
+		check(server.computeOnServer(this::tridentCopies) == 0, "no tridents before the test");
+
+		// 1) Impaling II: catch, throw at a zombie, it drops where it hit as the same item.
+		int tridentId = spawnTrident(Enchantments.IMPALING, 2, "Test Trident");
+		catchTrident(ctx, tridentId);
+		check(server.computeOnServer(s -> heldObjects(s).getFirst().isFoil()), "an enchanted trident should keep its glint while held");
+		ctx.takeScreenshot("jessemod_launch_trident_held");
+		Vec3 target = floorPos(0, -8);
+		spawnZombie(target);
+		ctx.getInput().lookAt(base.offset(0, 1, -8));
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(25);
+		check(zombieHealth(target) < 20f, "the thrown trident should hit the zombie, health " + zombieHealth(target));
+		check(server.computeOnServer(s -> player(s).level().getEntities(ModEntities.LAUNCHED_BLOCK, e -> true).isEmpty()),
+				"nothing should be left in flight");
+		check(server.computeOnServer(this::tridentCopies) == 1, "throwing must neither lose nor copy the trident, copies "
+				+ server.computeOnServer(this::tridentCopies));
+		check(server.computeOnServer(s -> testTridentsIn(s, 32, Enchantments.IMPALING, 2, "Test Trident")) == 1,
+				"the trident should drop where it hit as the same item (name, wear, Impaling II)");
+
+		// 2) Cancel drops it as the same item.
+		clearArena();
+		refill();
+		tridentId = spawnTrident(Enchantments.IMPALING, 2, "Cancelled Trident");
+		catchTrident(ctx, tridentId);
+		ctx.getInput().pressKey(ModKeyMappings.CANCEL_LAUNCH);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(this::tridentCopies) == 1, "cancelling must neither lose nor copy the trident");
+		check(server.computeOnServer(s -> testTridentsIn(s, 8, Enchantments.IMPALING, 2, "Cancelled Trident")) == 1,
+				"a cancelled trident should drop as the same item");
+
+		// 3) Loyalty III thrown back: it flies home into the thrower's inventory.
+		clearArena();
+		refill();
+		tridentId = spawnTrident(Enchantments.LOYALTY, 3, "Loyal Trident");
+		catchTrident(ctx, tridentId);
+		spawnZombie(target);
+		ctx.getInput().lookAt(base.offset(0, 1, -8));
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		boolean home = false;
+		for (int t = 0; t < 120 && !home; t += 5) {
+			ctx.waitTicks(5);
+			home = server.computeOnServer(s -> {
+				Inventory inv = player(s).getInventory();
+				for (int i = 0; i < inv.getContainerSize(); i++) {
+					if (isTestTrident(s, inv.getItem(i), Enchantments.LOYALTY, 3, "Loyal Trident")) return true;
+				}
+				return false;
+			});
+		}
+		check(zombieHealth(target) < 20f, "the Loyalty trident should hit the zombie too");
+		check(home, "a thrown-back Loyalty trident should return to the thrower's inventory");
+		check(server.computeOnServer(this::tridentCopies) == 1, "the Loyalty return must neither lose nor copy the trident, copies "
+				+ server.computeOnServer(this::tridentCopies));
+		server.runOnServer(s -> player(s).getInventory().clearOrCountMatchingItems(st -> st.is(Items.TRIDENT), -1, player(s).inventoryMenu.getCraftSlots()));
+		clearArena();
+	}
+
+	private int spawnLitTnt(Vec3 at, int fuse) {
+		return server.computeOnServer(s -> {
+			ServerLevel level = player(s).level();
+			PrimedTnt tnt = new PrimedTnt(level, at.x, at.y, at.z, null);
+			tnt.setDeltaMovement(Vec3.ZERO);
+			tnt.setFuse(fuse);
+			level.addFreshEntity(tnt);
+			return tnt.getId();
+		});
+	}
+
+	private int litTntCount() {
+		return server.computeOnServer(s -> player(s).level().getEntities(EntityTypes.TNT, e -> true).size());
+	}
+
+	/** Lit TNT: caught, its fuse stops (held past it, nothing happens); thrown, it explodes; cancelled, it's unlit TNT again. */
+	private void testTntCatch(ClientGameTestContext ctx) {
+		Vec3 spot = floorPos(0, -4);
+		int tntId = spawnLitTnt(spot, 40);
+		ctx.getInput().lookAt(base.offset(0, 0, -4));
+		ctx.waitTicks(2);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.highlightedProjectile() != null
+				&& ClientAbilityController.highlightedProjectile().getId() == tntId), "lit TNT should be highlighted for Catch");
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isTnt()), "Launch should catch lit TNT");
+		check(litTntCount() == 0, "the lit TNT should be gone once caught");
+		ctx.takeScreenshot("jessemod_launch_tnt_held");
+		// Well past its 40-tick fuse: still held, nothing went off.
+		ctx.waitTicks(80);
+		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isTnt()),
+				"caught TNT should still be held past its old fuse");
+		check(litTntCount() == 0, "no lit TNT should reappear");
+		check(server.computeOnServer(s -> player(s).level().getBlockState(base.offset(0, -1, -4)).is(Blocks.STONE)
+						&& player(s).level().getBlockState(base.offset(0, -1, 0)).is(Blocks.STONE)),
+				"held TNT must not explode (the floor is intact)");
+
+		// Cancel: back where it was, unlit, no explosion.
+		ctx.getInput().pressKey(ModKeyMappings.CANCEL_LAUNCH);
+		ctx.waitTicks(30);
+		BlockPos origin = base.offset(0, 0, -4);
+		check(server.computeOnServer(s -> player(s).level().getBlockState(origin).is(Blocks.TNT)),
+				"Cancel Launch should put the TNT back as an unlit TNT block");
+		check(litTntCount() == 0 && heldCount() == 0
+						&& server.computeOnServer(s -> player(s).level().getEntities(ModEntities.LAUNCHED_BLOCK, e -> true).isEmpty()),
+				"cancelled TNT must not be lit or still flying");
+		check(server.computeOnServer(s -> player(s).level().getBlockState(origin.below()).is(Blocks.STONE)), "cancelled TNT must not explode");
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).energy) >= PowerConfig.MAX_ENERGY - 1f, "cancelling should refund the energy");
+
+		// Thrown with R: it explodes at the target.
+		clearArena();
+		refill();
+		int secondId = spawnLitTnt(spot, 40);
+		Vec3 target = floorPos(0, -10);
+		spawnZombie(target);
+		BlockPos beside = base.offset(1, 0, -10);
+		server.runOnServer(s -> player(s).level().setBlockAndUpdate(beside, Blocks.COBBLESTONE.defaultBlockState()));
+		ctx.getInput().lookAt(base.offset(0, 0, -4));
+		ctx.waitTicks(2);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.highlightedProjectile() != null
+				&& ClientAbilityController.highlightedProjectile().getId() == secondId), "the second lit TNT should be highlighted");
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isTnt()), "Launch should catch the second TNT");
+		ctx.getInput().lookAt(base.offset(0, 1, -10));
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(20);
+		check(server.computeOnServer(s -> zombiesNear(s, target, 2.0).isEmpty()), "thrown TNT should explode on the zombie and kill it");
+		check(server.computeOnServer(s -> player(s).level().getBlockState(beside).isAir()), "thrown TNT should explode like TNT (breaking blocks)");
+		check(litTntCount() == 0 && server.computeOnServer(s -> player(s).level().getEntities(ModEntities.LAUNCHED_BLOCK, e -> true).isEmpty()),
+				"nothing should be left after the explosion");
+		clearArena();
+	}
+
+	// ---- Stasis Field: a 10-block sphere --------------------------------------------
+
+	private int spawnFlyingArrow(Vec3 at, Vec3 velocity, boolean ownedByPlayer) {
+		return server.computeOnServer(s -> {
+			ServerLevel level = player(s).level();
+			Arrow arrow = EntityTypes.ARROW.create(level, EntitySpawnReason.COMMAND);
+			arrow.setPos(at.x, at.y, at.z);
+			arrow.setNoGravity(true);
+			arrow.setDeltaMovement(velocity);
+			arrow.pickup = AbstractArrow.Pickup.DISALLOWED;
+			if (ownedByPlayer) arrow.setOwner(player(s));
+			level.addFreshEntity(arrow);
+			return arrow.getId();
+		});
+	}
+
+	/** An arrow fired by a still skeleton the player has seized (an ally), flying with {@code velocity}. */
+	private int spawnAllyArrow(Vec3 at, Vec3 velocity) {
+		return server.computeOnServer(s -> {
+			ServerPlayer p = player(s);
+			ServerLevel level = p.level();
+			Skeleton skeleton = EntityTypes.SKELETON.create(level, EntitySpawnReason.COMMAND);
+			skeleton.snapTo(p.getX() + 2, p.getY(), p.getZ() + 6, 0f, 0f);
+			skeleton.setNoAi(true);
+			skeleton.setPersistenceRequired();
+			skeleton.setAttached(ModAttachments.SEIZED_BY, p.getUUID());
+			level.addFreshEntity(skeleton);
+			check(SeizeAbility.isAllyOf(skeleton, p), "the skeleton should count as the player's ally");
+			Arrow arrow = EntityTypes.ARROW.create(level, EntitySpawnReason.COMMAND);
+			arrow.setPos(at.x, at.y, at.z);
+			arrow.setNoGravity(true);
+			arrow.setDeltaMovement(velocity);
+			arrow.pickup = AbstractArrow.Pickup.DISALLOWED;
+			arrow.setOwner(skeleton);
+			level.addFreshEntity(arrow);
+			return arrow.getId();
+		});
+	}
+
+	/** {speed, base damage} of an arrow, or null if it's gone. */
+	private double[] arrowState(int id) {
+		return server.computeOnServer(s -> player(s).level().getEntity(id) instanceof AbstractArrow arrow
+				? new double[] {arrow.getDeltaMovement().length(), ((AbstractArrowAccessor) arrow).jessemod$getBaseDamage()} : null);
+	}
+
+	private static String speedOf(double[] state) {
+		return state == null ? "gone" : String.valueOf(state[0]);
+	}
+
+	/** Projectiles inside 10 blocks slow whichever way they fly; one just outside doesn't; the player's own never. */
+	private void testStasisField(ClientGameTestContext ctx) {
+		server.runCommand("jessemod skills set @a projectile_slow 3");
+		ctx.waitTicks(3);
+		float slow = server.computeOnServer(s -> SkillTree.projectileSlow(player(s)));
+		check(slow > 0.5f, "Stasis Field 3 should be on, slow " + slow);
+		double keep = 1.0 - slow;
+		Vec3 c = server.computeOnServer(s -> player(s).getBoundingBox().getCenter());
+		int inside = spawnFlyingArrow(c.add(-14.5, 0, -9.5), new Vec3(3, 0, 0), false); // passes 9.5 blocks off
+		int outside = spawnFlyingArrow(c.add(-14.5, 0, 10.5), new Vec3(3, 0, 0), false); // passes 10.5 blocks off
+		int away = spawnFlyingArrow(c.add(3, 0, -3), new Vec3(0, 0, -3), false); // inside, flying away
+		int own = spawnFlyingArrow(c.add(-3, 0, -3), new Vec3(0, 0, -3), true); // the player's own
+		int aimed = spawnFlyingArrow(c.add(9, 0, 0), new Vec3(-3, 0, 0), false); // at the middle of the body
+		int ally = spawnAllyArrow(c.add(3, 0, 3), new Vec3(0, 0, 3)); // shot by the player's seized mob
+		ctx.waitTicks(2);
+		double[] aimedState = arrowState(aimed);
+		check(aimedState != null && aimedState[0] < 3.0 * keep + 0.05, "an arrow flying at the player should slow, speed " + speedOf(aimedState));
+		check(Math.abs(aimedState[1] - 2.0 / keep) < 0.01, "an arrow flying at the player should keep its damage, base " + aimedState[1]);
+		ctx.waitTicks(10);
+		double[] in = arrowState(inside), out = arrowState(outside), aw = arrowState(away), mine = arrowState(own);
+		check(in != null && in[0] < 3.0 * keep + 0.05, "a sideways arrow passing 9.5 blocks off should slow, speed " + speedOf(in));
+		check(in[1] == 2.0, "a passing arrow keeps its base damage (it hits softer), base " + in[1]);
+		check(out != null && out[0] > 2.5 && out[1] == 2.0, "an arrow passing 10.5 blocks off should not slow, speed " + speedOf(out));
+		check(aw != null && aw[0] < 3.0 * keep + 0.05 && aw[1] == 2.0, "an arrow flying away inside the field should slow, speed " + speedOf(aw));
+		check(mine != null && mine[0] > 2.5, "the player's own arrow must not slow, speed " + speedOf(mine));
+		double[] allied = arrowState(ally);
+		check(allied != null && allied[0] > 2.5 && allied[1] == 2.0, "an arrow shot by the player's seized mob must not slow, speed " + speedOf(allied));
+		server.runCommand("kill @e[type=minecraft:arrow]");
+		server.runCommand("kill @e[type=minecraft:skeleton]");
+		server.runCommand("jessemod skills set @a projectile_slow 0");
+		ctx.waitTicks(3);
+	}
+
+	// ---- Levitate: hits while hovering, slam immunity, slam mastery -----------------
+
+	/** A still zombie floating next to the player, to hit them with (a mob attack's knockback included). */
+	private int spawnAttacker(MinecraftServer s, double dx) {
+		ServerPlayer p = player(s);
+		ServerLevel level = p.level();
+		Zombie zombie = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
+		zombie.snapTo(p.getX() + dx, p.getY(), p.getZ(), 0f, 0f);
+		zombie.setNoAi(true);
+		zombie.setNoGravity(true);
+		zombie.setPersistenceRequired();
+		level.addFreshEntity(zombie);
+		return zombie.getId();
+	}
+
+	/** One mob hit on the player from {@code attackerId}, past the hurt cooldown; whether it went through. */
+	private boolean hitPlayer(MinecraftServer s, int attackerId, float amount) {
+		ServerPlayer p = player(s);
+		p.invulnerableTime = 0;
+		Zombie attacker = (Zombie) p.level().getEntity(attackerId);
+		return p.hurtServer(p.level(), p.level().damageSources().mobAttack(attacker), amount);
+	}
+
+	/** BUG-26: a hit while hovering pushes sideways but doesn't bob the height (server or client). */
+	private void testHoverHit(ClientGameTestContext ctx) {
+		server.runCommand("effect clear @a minecraft:resistance");
+		ctx.waitTicks(3);
+		doublePressAndHoldJump(ctx, 12);
+		ctx.waitTicks(30); // let the hover settle
+		check(clientPhase(ctx) == LevitationPhase.HOVER && server.computeOnServer(s -> PowerManager.get(player(s)).levitation) == LevitationPhase.HOVER,
+				"releasing jump should hover, phase " + clientPhase(ctx));
+		double y0 = server.computeOnServer(s -> player(s).getY());
+		double cy0 = ctx.computeOnClient(mc -> mc.player.getY());
+		check(Math.abs(y0 - cy0) < 1.0E-3, "server and client should agree on the hover height: " + y0 + " / " + cy0);
+		Vec3 start = server.computeOnServer(s -> player(s).position());
+		// Health is read right away: the saturation effect heals it back within ticks.
+		float lost = server.computeOnServer(s -> {
+			float before = player(s).getHealth();
+			return hitPlayer(s, spawnAttacker(s, 1.0), 2f) ? before - player(s).getHealth() : 0f;
+		});
+		check(lost > 0f, "the hit should land and do damage");
+		double worst = 0;
+		for (int i = 0; i < 20; i++) {
+			ctx.waitTicks(1);
+			double sy = server.computeOnServer(s -> player(s).getY());
+			double cy = ctx.computeOnClient(mc -> mc.player.getY());
+			worst = Math.max(worst, Math.max(Math.abs(sy - y0), Math.abs(cy - cy0)));
+		}
+		check(worst < 0.01, "a hit while hovering must not change the height, moved up to " + worst);
+		Vec3 end = server.computeOnServer(s -> player(s).position());
+		double pushed = Math.hypot(end.x - start.x, end.z - start.z);
+		check(pushed > 0.2, "the hit's sideways knockback should still push, moved " + pushed);
+		check(clientPhase(ctx) == LevitationPhase.HOVER, "a hit should not end the hover");
+		// Back down.
+		ctx.getInput().holdKeyFor(options -> options.keyJump, 2);
+		ctx.waitFor(mc -> mc.player.onGround(), 400);
+		ctx.waitTicks(5);
+		server.runCommand("effect give @a minecraft:resistance infinite 255 true");
+		server.runOnServer(s -> player(s).setHealth(player(s).getMaxHealth()));
+		clearArena();
+	}
+
+	/**
+	 * BUG-27: through the dive, at touchdown and for a moment after, enemy hits do nothing (and a
+	 * raised light shield doesn't pay for them); then hits land again.
+	 */
+	private void testSlamInvulnerable(ClientGameTestContext ctx) {
+		server.runCommand("effect clear @a minecraft:resistance");
+		// A light shield (Sneak + Shield) is allowed in a slam; it must not soak the hits the slam ignores.
+		ctx.getInput().holdKey(options -> options.keyShift);
+		ctx.waitTicks(2);
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD);
+		ctx.waitTicks(3);
+		ctx.getInput().releaseKey(options -> options.keyShift);
+		ctx.waitTicks(2);
+		check(server.computeOnServer(s -> ShieldAbility.isLight(player(s))), "Sneak + Shield should raise a light shield");
+		refill();
+		ctx.getInput().lookAt(0f, 90f);
+		ctx.waitTicks(5);
+		doublePressAndHoldJump(ctx, 80);
+		int attacker = server.computeOnServer(s -> spawnAttacker(s, 7.0)); // outside the blast
+		server.runOnServer(s -> PowerManager.get(player(s)).lastSlamAt = null);
+		float health = server.computeOnServer(s -> player(s).getHealth());
+		float shield = shieldLeft();
+		ctx.getInput().pressKey(ModKeyMappings.GROUND_SLAM);
+		int inDive = 0, afterLanding = 0;
+		for (int t = 0; t < 60 && afterLanding < 8; t++) {
+			// {phase, hit made, hit went through}
+			int[] r = server.computeOnServer(s -> {
+				PowerState st = PowerManager.get(player(s));
+				boolean slam = st.levitation == LevitationPhase.SLAM;
+				boolean justLanded = st.levitation == LevitationPhase.NONE && st.lastSlamAt != null;
+				if (!slam && !justLanded) return new int[] {st.levitation.ordinal(), 0, 0};
+				return new int[] {st.levitation.ordinal(), 1, hitPlayer(s, attacker, 4f) ? 1 : 0};
+			});
+			if (r[1] == 1) {
+				check(r[2] == 0, "a hit during or just after a Ground Slam must not land (tick " + t + ", phase "
+						+ LevitationPhase.values()[r[0]] + ")");
+				if (r[0] == LevitationPhase.SLAM.ordinal()) inDive++;
+				else afterLanding++;
+			}
+			ctx.waitTicks(1);
+		}
+		check(inDive >= 1, "the test should hit the player during the dive, hits " + inDive);
+		check(afterLanding >= 8, "the test should hit the player from touchdown on, hits " + afterLanding);
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).lastSlamAt) != null, "the slam should have gone off");
+		check(server.computeOnServer(s -> player(s).getHealth()) == health, "slam immunity: no health lost");
+		check(near(shieldLeft(), shield), "slam immunity: the light shield must not pay for ignored hits, " + shield + " -> " + shieldLeft());
+		// Once the immunity is over, hits land again (here on the light shield).
+		ctx.waitTicks(PowerConfig.SLAM_INVULNERABLE_TICKS);
+		server.runOnServer(s -> hitPlayer(s, attacker, 4f));
+		check(shieldLeft() < shield, "a hit should land again once the slam's immunity is over (on the light shield), shield " + shieldLeft());
+		ctx.getInput().pressKey(ModKeyMappings.SHIELD); // lower it
+		ctx.waitTicks(3);
+		check(shieldLeft() == 0f, "Shield should lower the light shield");
+		server.runCommand("effect give @a minecraft:resistance infinite 255 true");
+		server.runOnServer(s -> player(s).setHealth(player(s).getMaxHealth()));
+		clearArena();
+	}
+
+	private boolean slamNumbers(MinecraftServer s, double reach, double radius) {
+		return Math.abs(SkillTree.slamAimRange(player(s)) - reach) < 1.0E-9 && Math.abs(SkillTree.slamRadius(player(s)) - radius) < 1.0E-9;
+	}
+
+	/** Defensive Mastery's mastery: +5% Ground Slam reach and radius a point, up to 20 (96 blocks, radius 8). */
+	private void testSlamMastery(ClientGameTestContext ctx) {
+		check(SkillTree.masteryCap(SkillNode.DEFENSIVE_MASTERY) == 20, "Defensive Mastery should take 20 mastery points");
+		check(SkillTree.TOTAL_MASTERY == 720, "the mastery total should be 720, is " + SkillTree.TOTAL_MASTERY);
+		server.runCommand("jessemod skills max @a");
+		server.runCommand("jessemod skills mastery set @a defensive_mastery 0");
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> slamNumbers(s, 48, 4)), "no mastery: base reach and radius");
+		server.runCommand("jessemod skills mastery set @a defensive_mastery 10");
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> slamNumbers(s, 72, 6)), "10 points: 72 blocks, radius 6");
+		server.runCommand("jessemod skills mastery set @a defensive_mastery 25");
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> SkillTree.data(player(s)).mastery(SkillNode.DEFENSIVE_MASTERY)) == 20, "mastery should stop at 20 points");
+		check(server.computeOnServer(s -> slamNumbers(s, 96, 8)), "20 points: 96 blocks, radius 8");
+		check(ctx.computeOnClient(mc -> Math.abs(SkillTree.slamAimRange(mc.player) - 96) < 1.0E-9 && Math.abs(SkillTree.slamRadius(mc.player) - 8) < 1.0E-9),
+				"the client (ring and dive plan) should see the same reach and radius");
+
+		// The radius: a zombie 6.5 blocks from a straight-down slam is out of reach at 4, hit at 8.
+		for (int points : new int[] {0, 20}) {
+			server.runCommand("jessemod skills mastery set @a defensive_mastery " + points);
+			clearArena();
+			refill();
+			ctx.getInput().lookAt(0f, 90f);
+			ctx.waitTicks(5);
+			doublePressAndHoldJump(ctx, 80);
+			Vec3 over = server.computeOnServer(s -> player(s).position());
+			Vec3 zombieAt = new Vec3(over.x + 6.5, base.getY(), over.z);
+			spawnZombie(zombieAt);
+			ctx.waitTicks(5);
+			if (points == 20) ctx.takeScreenshot("jessemod_slam_mastery_ring"); // radius-8 ring under the player
+			ctx.getInput().pressKey(ModKeyMappings.GROUND_SLAM);
+			ctx.waitFor(mc -> mc.player.onGround(), 60);
+			ctx.waitTicks(5);
+			float hp = server.computeOnServer(s -> zombiesNear(s, zombieAt, 2.0).stream().map(Zombie::getHealth).findFirst().orElse(0f));
+			if (points == 0) check(hp >= 20f, "without mastery a zombie 6.5 blocks off is outside the slam, health " + hp);
+			else check(hp < 20f, "with 20 mastery points (radius 8) a zombie 6.5 blocks off should be hit, health " + hp);
+		}
+
+		// The reach: aimed at ground 70 blocks out, the plan stops short without mastery and gets there with it.
+		clearArena();
+		refill();
+		fill(-3, -1, 15, 3, -1, 80, "minecraft:stone");
+		fill(-3, 0, 15, 3, 15, 80, "minecraft:air");
+		ctx.getInput().lookAt(0f, 0f);
+		ctx.waitTicks(5);
+		doublePressAndHoldJump(ctx, 80);
+		Vec3 far = new Vec3(base.getX() + 0.5, base.getY(), base.getZ() + 70.5);
+		ctx.runOnClient(mc -> mc.player.lookAt(EntityAnchorArgument.Anchor.EYES, far));
+		server.runCommand("jessemod skills mastery set @a defensive_mastery 0");
+		ctx.waitTicks(3);
+		Vec3 shortPlan = ctx.computeOnClient(mc -> ClientLevitation.planSlam(mc.player).landing());
+		check(shortPlan != null && shortPlan.z > base.getZ() + 40 && shortPlan.z < base.getZ() + 50,
+				"without mastery a slam aimed 70 blocks out should stop at the 48-block reach, plan " + shortPlan);
+		server.runCommand("jessemod skills mastery set @a defensive_mastery 20");
+		ctx.waitTicks(3);
+		Vec3 longPlan = ctx.computeOnClient(mc -> ClientLevitation.planSlam(mc.player).landing());
+		check(longPlan != null && Math.abs(longPlan.z - far.z) < 1.0 && Math.abs(longPlan.y - far.y) < 0.01,
+				"with 20 mastery points a slam aimed 70 blocks out should land there, plan " + longPlan);
+		server.runOnServer(s -> PowerManager.get(player(s)).lastSlamAt = null);
+		ctx.getInput().pressKey(ModKeyMappings.GROUND_SLAM);
+		ctx.waitFor(mc -> mc.player.onGround(), 100);
+		ctx.waitTicks(5);
+		Vec3 blast = lastSlamAt();
+		check(blast != null && blast.distanceTo(longPlan) < 0.5, "the mastered slam should go off on its ring " + longPlan + ", went off at " + blast);
+
+		// Back to the test kit (it resets the tree, mastery included).
+		giveTestKit(ctx);
+		clearArena();
 	}
 }

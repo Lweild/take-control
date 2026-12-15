@@ -29,12 +29,16 @@ export JAVA_HOME="$HOME/.jdks/temurin-25.0.5.1"
   `jessemod-gametest`). It drives the real game through keybinds/mouse (`TestInput`) and asserts on
   server state. Run only the relevant tests with `-Ptests=` (comma-separated, any order; the full run is
   ~2 min, one test ~40 s): `./gradlew runClientGameTest -Ptests=launch,shield`. Names: `locks`, `skilltree`,
-  `buypoints`, `mastery`, `firing`, `formwheel`, `formdamage`, `headshots`, `launch`, `seize`, `evade`,
-  `evadestep`, `shield`, `levitate`, `levitatewater`, `slam`, `soulbound`, `hud`, `hudeditor`, `parrytransfer`.
+  `buypoints`, `mastery`, `firing`, `formwheel`, `formdamage`, `chargecontact`, `headshots`, `launch`,
+  `tridentcatch`, `tntcatch`, `seize`, `evade`, `evadestep`, `shield`, `stasisfield`, `levitate`, `levitatewater`,
+  `slam`, `hoverhit`, `slaminvuln`, `slammastery`, `soulbound`, `hud`, `hudeditor`, `parrytransfer`.
   Groups are `skills`, `weapon` and `abilities`. Each test starts from
   `resetBetweenTests` (cleared arena, full bars, Grip, facing north) and the non-skill tests get `giveTestKit`
-  first, so a test must not rely on what an earlier one left behind. New tests go in `tests()`.
-  On failure, read the `AssertionError` line and `build/run/clientGameTest/crash-reports/`; screenshots
+  first, so a test must not rely on what an earlier one left behind (a test that changes the tree, like
+  `slammastery`, calls `giveTestKit` again at its end). New tests go in `tests()`. `chargecontact` follows every
+  Charge round server-side through `END_SERVER_TICK` / `ENTITY_UNLOAD` hooks the test registers itself.
+  On failure, the `[jessemod] gametest <name> FAILED:` line is printed before the world closes (closing after
+  a failure was seen to hang); read it and `build/run/clientGameTest/crash-reports/`; screenshots
   land in `build/run/clientGameTest/screenshots/` (view them to check HUD/visuals).
 - Run long Gradle commands with stdin redirected (`< /dev/null`) so nothing can hang waiting for input.
 - **Cloud sessions** (Linux container): JDK 25 is at `/usr/lib/jvm/java-25-openjdk-amd64`, `./gradlew` may lack
@@ -94,7 +98,7 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
 - **Shield:** durability lives only in the client-synced `ModAttachments.SHIELD` attachment (`ShieldAbility.Charge`:
   left + the max it was raised with; absent = down), so the server checks, every client's bubble and the owner's HUD
   read one value (`ShieldAbility.durability` / `fraction`, both sides).
-  Hits are absorbed in `ALLOW_DAMAGE`, registered *after* the parry; cancelling skips vanilla's hurt cooldown, so
+  Hits are absorbed in `ALLOW_DAMAGE`, registered *after* Levitate's and the parry; cancelling skips vanilla's hurt cooldown, so
   `ShieldAbility.allowDamage` re-implements it (`invulnerableTime` / `lastHurt` via `LivingEntityAccessor`).
   Sneak + Shield raises a *light* shield (`Charge.light`, `LIGHT_FRACTION` of the durability, full cost, no refund on lowering;
   Sneak + Shield on a light shield refills it for the full cost: `ShieldAbility.refillLight`)
@@ -110,12 +114,15 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
   applies the physics; the server mirrors the phase only to cancel fall damage and the anti-fly kick
   (`ServerGamePacketListenerImplAccessor`). Gravity is zeroed through `LevitationHooks` + `LivingEntityGravityMixin`. It can start at a water/lava surface:
   both sides gate on the shared `LevitateAbility.isSubmerged` (liquid reaching more than 0.6 above the head), not `isInWater`;
-  on the client, touching liquid ends every phase but RISING.
+  on the client, touching liquid ends every phase but RISING. A hit must not bob the hover: the knockback velocity
+  packet lands before the move and `ClientLevitation` only runs at END_CLIENT_TICK, so `LivingEntityGravityMixin`
+  (HEAD of `LivingEntity.travel`) sets Y speed to hold `LevitationHooks.localHoverY` for the first 2 moves of `hurtTime` (sideways stays;
+  only 2, so a later Evade step-up still lifts: the server re-sends one the client didn't take).
   Ground Slam is a fifth phase, SLAM (key `C`, any active phase): the client plans the dive with `ClientLevitation.planSlam` (crosshair target; the dive simulated tick by tick with
   `Entity.collideBoundingBox`, which resolves Y before X/Z like the real move, then a whole-body drop) and replays that
   exact path; the same plan draws the landing ring gizmo while levitating, so the ring is the real landing. Air control is zeroed
   during the dive (`LevitationHooks.localPlayerSlamming` in `PlayerFlyingSpeedMixin`): a key nudge could catch a ledge's lip.
-  Past `SLAM_AIM_RANGE` the target is the ground under the aim line's end (one straight dive; if that line is blocked,
+  Past `SkillTree.slamAimRange` (`SLAM_AIM_RANGE` + Defensive Mastery's mastery; the radius is `slamRadius`, ring and blast) the target is the ground under the aim line's end (one straight dive; if that line is blocked,
   the old fly-to-the-end-then-drop path), and the plan ends at the first liquid. The server checks unlock/shield/energy
   when the phase arrives (`GroundSlamAbility.start`) and resolves the blast on landing, from either the client's NONE
   packet or its own `onGround` check, whichever comes first (`GroundSlamAbility.finish`: no blast unless really landed, judged by `isStandingOnSomething`, a server collision check (the server's own tick fallback needs that *and* `onGround`, as the
@@ -124,7 +131,13 @@ Source sets are split (`splitEnvironmentSourceSets`): `src/main` (common/server)
   The blast is a sphere (sideways from the feet, vertically to the nearest part of the body) and skips what
   `ServerExplosion.getSeenPercent` can't see; `PowerState.lastSlamAt` records where it went off for the gametest.
   Fall damage while levitating, or 10 ticks after, is cancelled in `ALLOW_DAMAGE` (`LevitateAbility.allowDamage`), since a
-  fast dive's move packets can land before the once-a-tick fall-distance reset.
+  fast dive's move packets can land before the once-a-tick fall-distance reset. An accepted slam also cancels *all*
+  damage but `BYPASSES_INVULNERABILITY` there for the whole SLAM phase plus `PowerConfig.SLAM_INVULNERABLE_TICKS`
+  after (`PowerState.slamEndTick`, set in `LevitateAbility.end`, which every way out of a dive goes through).
+  The SLAM share is capped at `GroundSlamAbility.maxDiveTicks` (longest legit dive: reach + `SLAM_GROUND_SEARCH`, then a
+  drop to the world's bottom, + `SLAM_LAG_TICKS`; `PowerState.slamDeadlineTick`); past it the server ends SLAM with no blast or
+  grace, so a client can't stay immune by never landing. `LevitateAbility::allowDamage` is registered first in `ALLOW_DAMAGE`,
+  so a parry or shield never pays for a hit it cancels.
 - **Weapon:** left-click is a trigger (`ClientWeaponController` → `Trigger` packet → `item/WeaponFiring` on the server);
   right-click is aim (the item's `use`). `client/mixin/MinecraftAttackMixin` grabs attack clicks at the head of
   `handleKeybinds` (vanilla discards them while an item is in use) and blocks mining/melee; while Launch objects
@@ -147,6 +160,10 @@ removal. Non-owners: `Soulbound.refuseIfNotOwner` in `WeaponFiring.onTrigger`, f
 **Shot particles:** hitscan forms pick their trail/impact in `WeaponFiring.shotLook` (one look per form). The server
 sends one `Shot` payload per shot (all pellets) to players within 32 blocks of its path and `client/ShotEffects`
 spawns the particles; never `sendParticles` per trail point (a packet per point per player: ~900/s for Spin).
+Charge rounds detonate on first contact (`ChargeRoundEntity.findContact`, run on both sides: the client stops the round at the
+surface instead of predicting through it): collidable blocks, `Hitscan.canHit` entities and other players' Launch objects,
+with the round's width and a start already inside a box counted. They `ignoreExplosion` and ignore `push`/fluids (a sibling
+round's blast knocked the next one back at full speed, a ricochet), and homing only steers toward a target still ahead.
 Charge rounds draw their own trail client-side; the core line is spawned through `entity/TrailParticles` (a hook the
 client sets, giving long-lived particles with a remover) so it never fades in flight, and
 `ChargeRoundEntity.onClientRemoval` removes it when the round detonates. The trail is drawn from an
@@ -171,8 +188,15 @@ Weapon in either hand (`outlineVisible`); targeting still runs without it, so La
 
 **Launch objects.** `entity/LaunchedBlockEntity` has a synced *kind*: world block, mob body (synced entity-type id;
 the mob is killed on pickup), caught projectile (same id field, drawn by the projectile's own renderer; which ones is the
-`jessemod:launchable_projectiles` entity tag), or inventory block. The server-only `returnStack` is what cancel gives
-back (arrow pickup item / the consumed block item). Projectiles and dense objects hit mobs behind their target
+`jessemod:launchable_projectiles` entity tag), inventory block, or caught lit TNT (`KIND_TNT`: the PrimedTnt is removed,
+so no fuse; the TNT block state for placing back on cancel, `EntityTypes.TNT` in the id field so a dummy PrimedTnt with a
+pinned fuse draws it blinking; explodes in `impact` on hit / flight end; `placeBack` skips powered spots and drops an item
+if there's no room, never explodes). The server-only `returnStack` is what cancel gives
+back (arrow / trident pickup item, the exact stack, only if `pickup == ALLOWED` / the consumed block item). A thrown
+trident drops its `returnStack` in `shatter` (a Loyalty one becomes a real, already-returning `ThrownTrident` owned by the thrower:
+`returnLoyalTrident`); `settleAll` also settles a trident still in flight (into the inventory). Because the type is `noSave`, a
+flight (or a return home) whose next step leaves the entity-ticking range ends right there (`isPositionEntityTicking`), so it
+never freezes in a chunk that later unloads with the item inside. Projectiles and dense objects hit mobs behind their target
 (`hitCollateral`, mobs only). Damage goes through `impactDamage(owner)` so Launch skills apply. Sneak + Launch picks the offhand/hotbar slot via `LaunchAbility.findInventoryBlockSlot`; with Catch it also takes
 arrows (`isLaunchableArrow`), which become a projectile-kind object (`LaunchedBlockEntity.createArrowFromInventory`).
 A projectile thrown with no glowing target aims at `LaunchAbility.crosshairPoint` (hitscan, 128 blocks); flight has no gravity.
@@ -206,7 +230,7 @@ that unlocks every ability at levels matching the old defaults (no stat skills),
 **Mastery** opens once the tree is maxed (`SkillData.isTreeMaxed`, or creative: `SkillTree.masteryOpen`). `SkillData`
 also holds per-node mastery levels, unspent mastery points and kill progress; `SkillTree.masteryCap(node)` (points =
 percent of the level 3 bonus, so 2x it; +1 heart / +1 durability for Vitality / Shield; Stasis Field stops at 95%;
-Evade: +1 block a point) and the private `mastered(...)` add it into every query, and only while that node is maxed (creative
+Evade: +1 block a point; Defensive Mastery: 20 points of +5% Ground Slam reach and radius) and the private `mastered(...)` add it into every query, and only while that node is maxed (creative
 uses its real mastery, not a maxed one). Points: `SkillManager.buyMasteryPoint` (200 XP) and `onDeath` (30 hostile
 kills). The `SpendSkillPoint` / `BuySkillPoint` payloads carry a `mastery` flag; reset refunds mastery into points,
 but on a maxed tree the screen's reset (`SkillManager.reset`) refunds only mastery (`SkillData.resetMastery`; the

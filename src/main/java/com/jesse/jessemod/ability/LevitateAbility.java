@@ -2,6 +2,7 @@ package com.jesse.jessemod.ability;
 
 import com.jesse.jessemod.mixin.ServerGamePacketListenerImplAccessor;
 import com.jesse.jessemod.power.LevitationPhase;
+import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.PowerManager;
 import com.jesse.jessemod.power.PowerState;
 import com.jesse.jessemod.power.Unlock;
@@ -57,11 +58,28 @@ public final class LevitateAbility {
 	 * Fabric's ALLOW_DAMAGE: no fall damage while levitating or diving, nor just after. Resetting
 	 * the fall distance once a tick isn't enough on its own: a fast slam's move packets can bunch
 	 * up in one tick, and the landing one checks fall damage before our tick runs.
+	 * <p>
+	 * A Ground Slam the server accepted also makes the player immune to every other hit (a mob's
+	 * swing timed to the touchdown, an arrow) for the whole dive and
+	 * {@link PowerConfig#SLAM_INVULNERABLE_TICKS} after it ends, whichever side ended it and
+	 * whether or not it went off. Only what bypasses invulnerability ({@code /kill}, the void) gets through.
+	 * The dive's share is capped at the longest a real dive can take ({@code GroundSlamAbility.maxDiveTicks}),
+	 * so a client can't stay in SLAM, and immune, by never coming down. Registered before the
+	 * parry and the shield, so neither pays for a hit this cancels.
 	 */
 	public static boolean allowDamage(LivingEntity entity, DamageSource source, float amount) {
-		if (!(entity instanceof ServerPlayer player) || !source.is(DamageTypeTags.IS_FALL)) return true;
+		if (!(entity instanceof ServerPlayer player)) return true;
 		PowerState state = PowerManager.get(player);
+		if (isSlamInvulnerable(player, state) && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) return false;
+		if (!source.is(DamageTypeTags.IS_FALL)) return true;
 		return !state.levitation.active() && player.tickCount - state.levitationEndTick > FALL_GRACE_TICKS;
+	}
+
+	/** In a Ground Slam dive (no longer than a real one can take), or just out of one. */
+	public static boolean isSlamInvulnerable(ServerPlayer player, PowerState state) {
+		if (state.levitation == LevitationPhase.SLAM) return player.tickCount <= state.slamDeadlineTick;
+		int since = player.tickCount - state.slamEndTick;
+		return since >= 0 && since <= PowerConfig.SLAM_INVULNERABLE_TICKS;
 	}
 
 	private static final int FALL_GRACE_TICKS = 10;
@@ -70,6 +88,8 @@ public final class LevitateAbility {
 
 	/** Ends levitation (any phase) on the server. */
 	public static void end(ServerPlayer player, PowerState state) {
+		// Every way out of a dive comes through here (GroundSlamAbility.finish, the grounded safety net, death...).
+		if (state.levitation == LevitationPhase.SLAM) state.slamEndTick = player.tickCount;
 		state.levitation = LevitationPhase.NONE;
 		state.levitationEndTick = player.tickCount;
 		player.resetFallDistance();
@@ -99,6 +119,7 @@ public final class LevitateAbility {
 			end(player, state);
 			return;
 		}
+		if (previous == LevitationPhase.SLAM) state.slamEndTick = player.tickCount;
 		state.levitation = phase;
 		state.groundedTicks = 0;
 		player.resetFallDistance();
@@ -115,6 +136,14 @@ public final class LevitateAbility {
 		// No fall damage until we touch the ground, and no anti-fly kick on servers.
 		player.resetFallDistance();
 		((ServerGamePacketListenerImplAccessor) player.connection).jessemod$setAboveGroundTickCount(0);
+
+		// A dive that has gone on longer than any real one can (a client that never comes down):
+		// end it with no blast and no after-landing immunity.
+		if (state.levitation == LevitationPhase.SLAM && player.tickCount > state.slamDeadlineTick) {
+			end(player, state);
+			state.slamEndTick = -1000;
+			return;
+		}
 
 		// Both the client's flag and a real block below: the flag alone was seen true in mid-air, and
 		// the collision check alone also fires while the dive skims just over a ledge on its way down.

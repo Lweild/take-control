@@ -19,15 +19,15 @@ prompts always show your real key.
 | Fire Service Weapon | Left-click | Grip/Shatter: shoot per click (hold to repeat) · Spin: hold to fire · Pierce/Charge: hold to charge, release to fire. Never mines or punches while the weapon is in your main hand |
 | Aim | Right-click (hold) | Zoom in and tighten the spread (60% less); slower movement, no sprint. You can fire while aiming |
 | Switch Weapon Form | `Z` | **Hold** to open the form wheel: move the mouse toward a form (the camera stays still) and release to switch to it; release without pointing to cancel. **Tap** to cycle Grip → Shatter → Spin → Pierce → Charge (Sneak + tap to go backwards). Works with the weapon in either hand; you can't fire while the wheel is open |
-| Launch | `R` | Empty-handed: pick up the **outlined** object (the outline only shows while you hold the Service Weapon, in either hand; Launch works without it too): a nearby **projectile** first (arrow, fireball...; needs the Catch skill), else the body of a mob at ≤25% health (needs Launch Mastery), else a block. While holding: throw everything at the **glowing** mob(s), or straight ahead if none (projectiles fly straight at whatever is under the crosshair, with no drop) |
+| Launch | `R` | Empty-handed: pick up the **outlined** object (the outline only shows while you hold the Service Weapon, in either hand; Launch works without it too): a nearby **projectile** first (arrow, trident, fireball, lit TNT...; needs the Catch skill), else the body of a mob at ≤25% health (needs Launch Mastery), else a block. While holding: throw everything at the **glowing** mob(s), or straight ahead if none (projectiles fly straight at whatever is under the crosshair, with no drop) |
 | Launch from inventory | Sneak + `R` | (Needs Heavy Launch.) Take one block (or, with Catch, one arrow: normal, tipped or spectral) from your **offhand**, or else from the **hotbar**: the nearest one to the right of the Service Weapon, or if there's none, the nearest to its left. Food, tools and other items are never taken, nor anything outside the hotbar. Works while holding objects too |
 | Add to Launch | Right-click (while holding) | Pick up another outlined projectile / weakened mob / block, up to 3 objects (needs Launch Mastery); Sneak + right-click takes one from the inventory instead. (Right-click only does this while you're holding something; otherwise it aims as normal) |
-| Cancel Launch | `V` | World blocks fly back and are placed where they came from (or just above, if that spot is now taken). Inventory blocks fly back into your inventory. Arrows drop as an arrow item (if they could have been picked up); other projectiles vanish. Bodies vanish: the mob is already dead. Energy is refunded |
+| Cancel Launch | `V` | World blocks fly back and are placed where they came from (or just above, if that spot is now taken). Inventory blocks fly back into your inventory. Arrows and tridents drop as their item (if they could have been picked up); lit TNT flies back and is placed as **unlit** TNT (never explodes); other projectiles vanish. Bodies vanish: the mob is already dead. Energy is refunded |
 | Seize | `G` | Take control of the weakened enemy under the crosshair (a `[G] Seize …` prompt appears when it's possible) |
 | Evade | `Left Alt` | Dash 2.5 blocks a tick toward the held movement keys. **Tap** for a short 4-block dash; **hold** and it keeps going until you let go, up to 4 / 7 / 10 blocks (Evade skill level; 10 blocks takes a fifth of a second; +1 block per mastery point). Same energy however far you go. With no movement keys held it goes forward (walls stop it early). Anything less than a block above your feet in the way (a slab, soul sand, a ledge you hit just under its top in mid-air) is **stepped onto** instead of stopping you, so a dash at a ledge doesn't drop you down its edge. Works on the ground, mid-air, while levitating and while holding Launch objects. **Sneak + Evade parries instead** (needs Defensive Mastery): no dash, and for 0.4 s every hit from a mob or player is blocked and **dealt back to the attacker** (melee attackers also get knocked back) and projectiles fly back the way they came. A parry costs half an Evade, plus the other half only if it actually blocks something. Same cooldown as a dash |
 | Shield | `H` | Raise a bubble that absorbs **all** damage from every direction (only `/kill` and the void get through) until its durability (25 / 35 / 45 by Shield skill level) runs out. A hit bigger than what's left breaks it, but none of that hit reaches you. Press again to lower it: you get back the share of the 30 energy that the durability left is worth (e.g. half left = 15 back); a broken shield refunds nothing. It's a purely defensive stance: while it's up you **can't use items** (eat, drink, aim or fire the weapon, place blocks, throw things...), **Launch, Seize or melee**, but you can still move, mine, open doors and chests, levitate and evade. Launch objects you were already holding stay up and can be thrown once the shield drops (or put back with Cancel Launch). **Sneak + Shield raises a light shield** instead: same 30 energy, only 20% of the durability (9 at Shield 3), but **none of the restrictions** (fire, use items, Launch, Seize and melee as normal) and **no refund** when you lower it. **Sneak + Shield again** while a light shield is up **refills** it to full for another 30 energy (nothing happens if it's already full); plain Shield lowers it |
-| Levitate | Double-press `Space` | (Needs Defensive Mastery.) In mid-air (or floating at the surface of water or lava, head out), press jump a second time and **keep holding** to rise (up to 10 blocks, 10 blocks/s). Release to hover at that height (up to 10 s). Press jump while hovering to come down early. Afterwards you drift down (6 blocks/s); **press Space while descending** to switch between the slow drift and a normal-speed fall. No fall damage either way. Free; you must land (or touch water or lava) before using it again. Coming down into water or lava ends it there |
-| Ground Slam | `C` | (Needs Defensive Mastery.) While levitating (rising, hovering or descending), dive at what's under the crosshair: an enemy, the ground or water, or the top of a low step (aim at a taller wall or hillside and you land at its foot; aim further than 48 blocks and you dive in one straight line to the ground under the 48-block point of your aim; aim at the sky and you go straight down). While levitating, an **orange ring shows where a slam would land** and how far its blast reaches; if terrain is in the way, the dive stops there and drops, and the ring shows that spot. Movement keys do nothing during the dive. Getting caught on vines or ladders ends the dive with no blast; passing through water or lava ends it there (with the blast, and the ring shows it). Landing hits every enemy within 4 blocks (a sphere: above and below too, but not through floors or walls) for the same damage as one Charge round's blast (24 at the centre, a quarter at the edge; Weapon Damage and Weapon Mastery raise it like they raise Charge), and knocks them away. Costs 20 energy; no fall damage. Seized allies are spared |
+| Levitate | Double-press `Space` | (Needs Defensive Mastery.) In mid-air (or floating at the surface of water or lava, head out), press jump a second time and **keep holding** to rise (up to 10 blocks, 10 blocks/s). Release to hover at that height (up to 10 s); getting hit while hovering knocks you sideways but never up or down. Press jump while hovering to come down early. Afterwards you drift down (6 blocks/s); **press Space while descending** to switch between the slow drift and a normal-speed fall. No fall damage either way. Free; you must land (or touch water or lava) before using it again. Coming down into water or lava ends it there |
+| Ground Slam | `C` | (Needs Defensive Mastery.) While levitating (rising, hovering or descending), dive at what's under the crosshair: an enemy, the ground or water, or the top of a low step (aim at a taller wall or hillside and you land at its foot; aim further than 48 blocks (up to 96 with Defensive Mastery's mastery) and you dive in one straight line to the ground under that far point of your aim; aim at the sky and you go straight down). While levitating, an **orange ring shows where a slam would land** and how far its blast reaches; if terrain is in the way, the dive stops there and drops, and the ring shows that spot. Movement keys do nothing during the dive. Getting caught on vines or ladders ends the dive with no blast; passing through water or lava ends it there (with the blast, and the ring shows it). Landing hits every enemy within 4 blocks (up to 8 with mastery; a sphere: above and below too, but not through floors or walls) for the same damage as one Charge round's blast (24 at the centre, a quarter at the edge; Weapon Damage and Weapon Mastery raise it like they raise Charge), and knocks them away. Costs 20 energy. You **take no damage at all** during the dive and for half a second after it ends (landed or not), so a hit timed to the touchdown does nothing (nor does it wear down a raised shield or spend a parry); only `/kill` and the void get through. Seized allies are spared |
 | Skill Tree | `K` | Spend ability and mastery points, or choose **Edit HUD** to arrange the overlays. `K` or `Esc` closes the tree |
 | Recall Service Weapon | `B` | If your weapon isn't in your inventory (left in a chest, lost, dropped somewhere), a new one appears in your hand (or inventory) in its last form, and the lost one dissolves wherever it is. Does nothing if you already have it |
 
@@ -92,7 +92,7 @@ fully maxed tree.** The tree is saved with the player and kept on death.
 | | 5 | Core Mastery | Killing a hostile mob restores a shank of food; +25% max energy, +20% speed, +15% energy regen |
 | Defensive | 1 | Evade | Unlocks Evade: a dash of up to 4 / 7 / 10 blocks with the key held (a tap goes 4) |
 | | 2 | Light Step | Evade and parry cost 10 / 20 / 30% less energy; each one gives back 3 / 6 / 10% of your max ammo (it doesn't end an overheat) |
-| | 3 | Stasis Field | Projectiles flying at you slow down by 20 / 40 / 60% within 8 blocks. Arrows keep their full damage |
+| | 3 | Stasis Field | Projectiles that come within 10 blocks of you (incoming, passing by or flying away) slow down by 20 / 40 / 60%. Your own and your allies' shots are spared. Arrows flying at you keep their full damage; ones only passing by hit softer |
 | | 4 | Shield | Unlocks the Shield: 25 / 35 / 45 durability |
 | | 5 | Defensive Mastery | Unlocks Levitate (with Ground Slam) and Parry |
 | Weapon | 1 | Arsenal | Level 1 unlocks Shatter, level 2 Spin, level 3 Pierce and Charge |
@@ -102,13 +102,13 @@ fully maxed tree.** The tree is saved with the player and kept on death.
 | | 5 | Weapon Mastery | **Grip:** a shot that hits gives its ammo back. **Shatter:** +4 pellets (12) and 1.5× the spread. **Spin:** 2.25× the fire rate (22.5 shots/s), 1.2× damage (multiplies Firepower) and a quarter of the ammo per shot. **Pierce:** no charging; fires on click, once per second, +100% damage. **Charge:** 2× the blast radius, +75% damage |
 | Offensive | 1 | Seize | Unlocks Seize on enemies at or below 10 / 20 / 30% health |
 | | 2 | Efficient Launch | Launch costs 10 / 20 / 30% less energy |
-| | 3 | Catch | Launch catches projectiles (arrows, fireballs, wind charges, shulker bullets...); thrown back, they hit 15 / 30 / 45% harder. Caught fireballs never explode |
+| | 3 | Catch | Launch catches projectiles (arrows, tridents, fireballs, wind charges, shulker bullets...) and lit TNT; thrown back, projectiles hit 15 / 30 / 45% harder. Caught fireballs never explode; caught TNT explodes only when thrown |
 | | 4 | Heavy Launch | +40 / 60 / 80% Launch damage (collateral hits too); level 1 unlocks launching from the inventory |
 | | 5 | Launch Mastery | Hold up to 3 objects, and pick up weakened mobs |
 
 Every bonus is **additive** (Firepower 3 plus Charge's mastery = +150% Charge damage) and applies to
 the base values from the settings. Which projectiles Catch can grab is the
-`data/jessemod/tags/entity_type/launchable_projectiles.json` tag (tridents and ender pearls are left out).
+`data/jessemod/tags/entity_type/launchable_projectiles.json` tag (ender pearls are left out; `minecraft:tnt` is lit TNT).
 
 ### Mastery
 
@@ -116,7 +116,7 @@ Once **every skill is maxed** (all 52 points spent; creative counts), mastery op
 come from the Buy button, which now trades **200 XP** for one, or from **killing 30 hostile mobs**
 (your own seized mobs don't count; the header shows how many kills are left). Click a skill with a
 mastery point to raise its level 3 bonus by **1%** (Vitality: +1 heart, Shield: +1 durability), up to
-**twice the level 3 value**. A gold bar under each skill shows how far its mastery has gone.
+**twice the level 3 value** (Defensive Mastery: +5% Ground Slam reach and blast radius a point). A gold bar under each skill shows how far its mastery has gone.
 
 | Skill | Level 3 | Mastery max (points) |
 |---|---|---|
@@ -129,6 +129,7 @@ mastery point to raise its level 3 bonus by **1%** (Vitality: +1 heart, Shield: 
 | Light Step | 30% cheaper Evade, 10% ammo back | 60%, 20% (30; the ammo back stops at 20%) |
 | Stasis Field | 60% slower projectiles | 95% (35; capped there so projectiles never freeze) |
 | Shield | 45 durability | 90 (45) |
+| Defensive Mastery | Ground Slam: 48-block reach, 4-block blast | 96 blocks, 8 blocks (20; +5% of each a point) |
 | Extended Magazine | +60% max ammo | +120% (60) |
 | Firepower | +75% weapon damage | +150% (75) |
 | Cooling | +45% ammo regen | +90% (45) |
@@ -161,7 +162,7 @@ Operators can also hand points out (op level 2):
 /jessemod skills mastery set <players> <skill> <level>   # clamped to the skill's mastery max
 ```
 
-Spent plus unspent points never go over 52 (mastery: 700). Skill ids: `core_speed`, `core_energy`,
+Spent plus unspent points never go over 52 (mastery: 720). Skill ids: `core_speed`, `core_energy`,
 `core_energy_regen`, `core_health`, `core_mastery`, `evade`, `evade_mastery`, `projectile_slow`,
 `shield`, `defensive_mastery`, `weapon_forms`, `weapon_ammo`, `weapon_damage`, `weapon_cooling`,
 `weapon_ultimate`, `seize`, `launch_efficiency`, `launch_projectiles`, `launch_power`,
@@ -249,7 +250,7 @@ Launch and Light Step lower their costs.
 | Shatter | 8 × 4 | Close-range pellet blast, summed per target. One shell a second. One-shots a zombie at ~3 m; falls off past 4 m to 20% at its 16-block range (no one-shot at 10 m) |
 | Spin | 1.5 | Full-auto while held. Lowest damage per hit and per second (~15 dmg/s) |
 | Pierce | 24 | Charge ~1 s. 2 shots per full magazine. One-shots a zombie, passes through enemies and up to 3 blocks of cover, no falloff |
-| Charge | 10 + blast | Each ~0.6 s of charge loads a homing explosive round (max 3). 3 rounds per magazine, so one fully charged shot uses all your ammo. The blast grows with the charge: **3 / 7 / 11-block radius** when you fire 1 / 2 / 3 rounds (every round of a full shot blasts 11 blocks). Blast damage 24 at the centre, down to 6 at the edge, less through cover. Never breaks blocks or hurts you, your allies or dropped loot |
+| Charge | 10 + blast | Each ~0.6 s of charge loads a homing explosive round (max 3). 3 rounds per magazine, so one fully charged shot uses all your ammo. The blast grows with the charge: **3 / 7 / 11-block radius** when you fire 1 / 2 / 3 rounds (every round of a full shot blasts 11 blocks). Blast damage 24 at the centre, down to 6 at the edge, less through cover. A round detonates on the first thing it touches: a solid block, a mob or player, or an object like an armor stand, boat, minecart or another player's Launch object (it flies through your own). It never ricochets, and blasts don't push other rounds. Never breaks blocks or hurts you, your allies or dropped loot |
 
 **Headshots**: Grip, Shatter, Spin and Pierce deal **1.5× damage** when the shot lands at head
 height (from a little below the eyes to the top of the hitbox). Shatter counts it per pellet, so
@@ -268,6 +269,16 @@ crosshair isn't on one, the nearest exposed block near where you look is picked.
 - **Projectiles** (with Catch): any projectile in the `launchable_projectiles` tag (an arrow stuck in
   the ground, or anything still flying) within 30° of the crosshair or 4 blocks of you is grabbed
   before mobs and blocks. They deal 18 (+15 / 30 / 45% from Catch); fireballs don't explode.
+  A **trident** (thrown or stuck, also a Loyalty one flying home) is the same: it hits for 18 and then drops as
+  that exact trident item where it hit (enchantments, durability and name kept); a **Loyalty** trident flies back
+  to you instead, like after a normal throw. Catching it ends its Loyalty return to its old thrower, so it never
+  comes back twice; a Drowned's or creative-thrown trident has no item to drop. A throw that would fly out of the
+  area the game is simulating around players ends there (the trident drops, TNT goes off).
+- **Lit TNT** (with Catch, same reach as projectiles): its fuse **stops** the moment you catch it, so you can hold
+  it as long as you like. Launch throws it like a projectile and it **explodes where it hits** (vanilla TNT power,
+  credited to you; nothing if the `tntExplodes` gamerule is off). Cancel Launch extinguishes it: it flies back to
+  where you caught it and is placed as unlit TNT (or a spot above, never next to redstone power; if there's no
+  room it drops as a TNT item). Dying, logging out or changing dimension while holding it does the same.
 - **Collateral:** projectiles and dense objects keep going through their target: mobs up to 4 blocks
   behind it, along the flight line, take 75% of the hit. Walls stop them.
 - **From the inventory** (Sneak + Launch): the block or arrow is used up when thrown (cancelling gives it

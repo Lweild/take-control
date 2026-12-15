@@ -3,6 +3,7 @@
 	"values": [
 		"minecraft:arrow",
 		"minecraft:spectral_arrow",
+		"minecraft:trident",
 		"minecraft:fireball",
 		"minecraft:small_fireball",
 		"minecraft:dragon_fireball",
@@ -14,6 +15,7 @@
 		"minecraft:snowball",
 		"minecraft:egg",
 		"minecraft:splash_potion",
-		"minecraft:lingering_potion"
+		"minecraft:lingering_potion",
+		"minecraft:tnt"
 	]
 }

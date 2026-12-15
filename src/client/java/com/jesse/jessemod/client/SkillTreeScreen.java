@@ -572,6 +572,7 @@ public class SkillTreeScreen extends Screen {
 			lines.add(Component.translatable(node == SkillNode.CORE_HEALTH ? "screen.jessemod.skill_tree.mastery_click_heart"
 					: node == SkillNode.SHIELD ? "screen.jessemod.skill_tree.mastery_click_durability"
 					: node == SkillNode.EVADE ? "screen.jessemod.skill_tree.mastery_click_block"
+					: node == SkillNode.DEFENSIVE_MASTERY ? "screen.jessemod.skill_tree.mastery_click_slam"
 					: "screen.jessemod.skill_tree.mastery_click").withColor(COLOR_MASTERY & 0xFFFFFF));
 			if (bulk && data.masteryToSpend(node) > 1) {
 				lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_fill", data.masteryToSpend(node)).withStyle(ChatFormatting.GREEN));
@@ -610,6 +611,10 @@ public class SkillTreeScreen extends Screen {
 					SkillTree.PROJECTILE_SLOW[SkillTree.PROJECTILE_SLOW.length - 1] + mastery * SkillTree.MASTERY_STEP,
 					SkillTree.PROJECTILE_SLOW_MAX)));
 			case SHIELD -> desc(node, number(SkillTree.SHIELD_DURABILITY[SkillTree.SHIELD_DURABILITY.length - 1] + mastery));
+			case DEFENSIVE_MASTERY -> {
+				double scale = 1.0 + mastery * SkillTree.SLAM_MASTERY_STEP;
+				yield List.of(line(node, 3, number(PowerConfig.SLAM_AIM_RANGE * scale), number(PowerConfig.SLAM_RADIUS * scale)));
+			}
 			case WEAPON_AMMO -> desc(node, pct(mastered(SkillTree.MAX_AMMO_BONUS, mastery)));
 			case WEAPON_DAMAGE -> desc(node, pct(mastered(SkillTree.WEAPON_DAMAGE_BONUS, mastery)));
 			case WEAPON_COOLING -> desc(node, pct(mastered(SkillTree.AMMO_REGEN_BONUS, mastery)));

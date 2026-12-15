@@ -38,6 +38,13 @@ public final class SkillTree {
 	public static final float[] EVADE_AMMO_BACK = {0.03f, 0.06f, 0.10f};
 	public static final float[] PROJECTILE_SLOW = {0.20f, 0.40f, 0.60f};
 	public static final float[] SHIELD_DURABILITY = {25f, 35f, 45f};
+	/**
+	 * Defensive Mastery's mastery: each point adds this share of the base Ground Slam reach
+	 * ({@link PowerConfig#SLAM_AIM_RANGE}) and of the base blast radius ({@link PowerConfig#SLAM_RADIUS}),
+	 * up to {@link #SLAM_MASTERY_CAP} points (+100%: 48 -> 96 blocks, 4 -> 8 blocks with the defaults).
+	 */
+	public static final double SLAM_MASTERY_STEP = 0.05;
+	public static final int SLAM_MASTERY_CAP = 20;
 
 	// ---- Weapon -----------------------------------------------------------------
 	/** Weapon forms level: 1 = Shatter, 2 = Spin, 3 = Pierce and Charge. */
@@ -75,6 +82,7 @@ public final class SkillTree {
 	 * Opens once the whole tree is maxed. A mastery point raises one skill's level 3 bonus by one
 	 * percentage point (every bonus of that skill at once), or by one heart / one durability for
 	 * Vitality and Shield, up to twice the level 3 value. A bonus only counts while its skill is maxed.
+	 * Defensive Mastery (one level, no bonus of its own) takes 5% Ground Slam reach and radius a point.
 	 */
 	/** One mastery point costs this many XP points (not levels). */
 	public static final int MASTERY_XP_PER_POINT = 200;
@@ -98,6 +106,7 @@ public final class SkillTree {
 			case EVADE_MASTERY -> Math.max(percentCap(EVADE_COST_DISCOUNT), percentCap(EVADE_AMMO_BACK));
 			case PROJECTILE_SLOW -> Math.round((PROJECTILE_SLOW_MAX - lastOf(PROJECTILE_SLOW)) / MASTERY_STEP);
 			case SHIELD -> Math.round(lastOf(SHIELD_DURABILITY)); // +1 durability a point
+			case DEFENSIVE_MASTERY -> SLAM_MASTERY_CAP; // +5% Ground Slam reach and radius a point
 			case WEAPON_AMMO -> percentCap(MAX_AMMO_BONUS);
 			case WEAPON_DAMAGE -> percentCap(WEAPON_DAMAGE_BONUS);
 			case WEAPON_COOLING -> percentCap(AMMO_REGEN_BONUS);
@@ -281,6 +290,21 @@ public final class SkillTree {
 	/** How much slower projectiles flying at the player get (0.6 = 60% slower). */
 	public static float projectileSlow(Player player) {
 		return withMastery(player, SkillNode.PROJECTILE_SLOW, value(player, SkillNode.PROJECTILE_SLOW, PROJECTILE_SLOW), PROJECTILE_SLOW_MAX);
+	}
+
+	/** Ground Slam's base value (reach or radius) raised by Defensive Mastery's mastery. */
+	private static double slamMastered(Player player, double base) {
+		return base * (1.0 + mastery(player, SkillNode.DEFENSIVE_MASTERY) * SLAM_MASTERY_STEP);
+	}
+
+	/** How far away (blocks) a Ground Slam can aim its landing: both the client's dive plan and its ring use it. */
+	public static double slamAimRange(Player player) {
+		return slamMastered(player, PowerConfig.SLAM_AIM_RANGE);
+	}
+
+	/** Ground Slam's blast radius in blocks (the server's blast and the client's landing ring). */
+	public static double slamRadius(Player player) {
+		return slamMastered(player, PowerConfig.SLAM_RADIUS);
 	}
 
 	/** Durability of a freshly raised shield. */
