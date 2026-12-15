@@ -40,8 +40,10 @@ public final class Hitscan {
 	 */
 	public static Result trace(ServerLevel level, Player shooter, Vec3 from, Vec3 dir, double range,
 							   int maxEntities, int pierceBlocks) {
+		// Never past the loaded chunks: reading a block there would load (or generate) its chunk on the spot.
+		double reach = range * loadedFraction(level, from, from.add(dir.scale(range)));
 		Vec3 start = from;
-		Vec3 end = from.add(dir.scale(range));
+		Vec3 end = from.add(dir.scale(reach));
 		int blocksLeft = pierceBlocks;
 
 		// Walk the ray through up to `pierceBlocks` blocks.
@@ -62,7 +64,7 @@ public final class Hitscan {
 			Vec3 enter = bhr.getLocation();
 			Vec3 exit = new AABB(pos).clip(enter.add(dir.scale(2.0)), enter).orElse(enter.add(dir.scale(0.5)));
 			start = exit.add(dir.scale(0.01));
-			if (start.distanceToSqr(from) >= range * range) {
+			if (start.distanceToSqr(from) >= reach * reach) {
 				break;
 			}
 		}
@@ -81,6 +83,54 @@ public final class Hitscan {
 		// A non-piercing shot visually stops at the first entity it hits.
 		Vec3 visualEnd = (maxEntities == 1 && !limited.isEmpty()) ? limited.getFirst().point() : finalEnd;
 		return new Result(visualEnd, limited);
+	}
+
+	/** How far short of an unloaded chunk a trace that would reach one stops, in blocks. */
+	private static final double LOADED_EDGE_MARGIN = 0.05;
+
+	/**
+	 * How much of the segment {@code from}-{@code to} (0 to 1) runs through loaded chunks. A block read
+	 * in a chunk that isn't loaded loads it (or generates it) on the server thread, so a long shot stops
+	 * just short of the first one. Players can't see past that edge, and no entity can be beyond it.
+	 * Walks the chunk columns the segment crosses in order (a 2D grid walk; height doesn't matter).
+	 */
+	static double loadedFraction(ServerLevel level, Vec3 from, Vec3 to) {
+		int cx = Mth.floor(from.x) >> 4;
+		int cz = Mth.floor(from.z) >> 4;
+		if (!level.hasChunk(cx, cz)) return 0.0;
+		int endX = Mth.floor(to.x) >> 4;
+		int endZ = Mth.floor(to.z) >> 4;
+		double dx = to.x - from.x;
+		double dz = to.z - from.z;
+		int stepX = dx > 0 ? 1 : -1;
+		int stepZ = dz > 0 ? 1 : -1;
+		// Segment fraction at which the next chunk border on each axis is crossed, and per chunk.
+		double nextX = dx == 0 ? Double.POSITIVE_INFINITY : ((dx > 0 ? (cx + 1) * 16 : cx * 16) - from.x) / dx;
+		double nextZ = dz == 0 ? Double.POSITIVE_INFINITY : ((dz > 0 ? (cz + 1) * 16 : cz * 16) - from.z) / dz;
+		double perX = dx == 0 ? Double.POSITIVE_INFINITY : 16.0 / Math.abs(dx);
+		double perZ = dz == 0 ? Double.POSITIVE_INFINITY : 16.0 / Math.abs(dz);
+		while (cx != endX || cz != endZ) {
+			double t = Math.min(nextX, nextZ);
+			if (t >= 1.0) break;
+			boolean crossX = nextX <= nextZ;
+			boolean crossZ = nextZ <= nextX;
+			// Through a corner exactly: either side chunk may be touched, so both must be loaded.
+			boolean loaded = !(crossX && crossZ)
+					|| (level.hasChunk(cx + stepX, cz) && level.hasChunk(cx, cz + stepZ));
+			if (crossX) {
+				cx += stepX;
+				nextX += perX;
+			}
+			if (crossZ) {
+				cz += stepZ;
+				nextZ += perZ;
+			}
+			if (!loaded || !level.hasChunk(cx, cz)) {
+				double length = Math.sqrt(dx * dx + dz * dz + (to.y - from.y) * (to.y - from.y));
+				return Math.max(0.0, t - LOADED_EDGE_MARGIN / length);
+			}
+		}
+		return 1.0;
 	}
 
 	/**
