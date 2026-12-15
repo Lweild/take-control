@@ -21,6 +21,9 @@ public final class PowerManager {
 	private PowerManager() {}
 
 	public static PowerState get(ServerPlayer player) {
+		// Read first: the creating lambda captures the player, a new object on every call (many a tick).
+		PowerState state = player.getAttached(ModAttachments.POWER_STATE);
+		if (state != null) return state;
 		return player.getAttachedOrCreate(ModAttachments.POWER_STATE,
 				() -> new PowerState(SkillTree.maxAmmo(player), SkillTree.maxEnergy(player)));
 	}

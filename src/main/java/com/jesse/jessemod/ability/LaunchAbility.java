@@ -464,6 +464,6 @@ public final class LaunchAbility {
 	}
 
 	public static void tick(ServerPlayer player, PowerState state) {
-		getHeld(player, state);
+		if (!state.heldIds.isEmpty()) getHeld(player, state); // forget held objects that are gone
 	}
 }

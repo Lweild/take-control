@@ -173,6 +173,7 @@ public final class Soulbound {
 		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 			if (player.isAlive() && !bond(player).kept().isEmpty()) giveBackKept(player);
 		}
+		if (DROPPED.isEmpty()) return;
 		for (ItemEntity item : DROPPED.toArray(new ItemEntity[0])) {
 			Binding binding = binding(item.getItem());
 			if (item.isRemoved() || binding == null) {
