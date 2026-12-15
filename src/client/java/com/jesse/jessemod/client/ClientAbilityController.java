@@ -27,6 +27,8 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -220,22 +222,33 @@ public final class ClientAbilityController {
 		}
 
 		BlockPos underFeet = player.blockPosition().below();
-		Vec3 center = Vec3.atCenterOf(searchCenter);
-		int r = PowerConfig.LAUNCH_SEARCH_RADIUS;
-		BlockPos best = null;
-		double bestDist = Double.MAX_VALUE;
 		double rangeSqr = PowerConfig.LAUNCH_GRAB_RANGE * PowerConfig.LAUNCH_GRAB_RANGE;
-		for (BlockPos p : BlockPos.betweenClosed(searchCenter.offset(-r, -r, -r), searchCenter.offset(r, r, r))) {
+		BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
+		// Nearest first, so the first match is the answer (the block-state tests read up to 7 block states each).
+		for (BlockPos offset : SEARCH_OFFSETS) {
+			p.setWithOffset(searchCenter, offset);
 			if (p.equals(underFeet)) continue;
-			// Cheap distance checks first: the block-state tests read up to 7 block states each.
-			Vec3 pc = Vec3.atCenterOf(p);
-			double d = pc.distanceToSqr(center);
-			if (d >= bestDist || pc.distanceToSqr(eye) > rangeSqr) continue;
-			if (!LaunchAbility.isLaunchable(level, p, level.getBlockState(p)) || !LaunchAbility.isExposed(level, p)) continue;
-			bestDist = d;
-			best = p.immutable();
+			double dx = p.getX() + 0.5 - eye.x;
+			double dy = p.getY() + 0.5 - eye.y;
+			double dz = p.getZ() + 0.5 - eye.z;
+			if (dx * dx + dy * dy + dz * dz > rangeSqr) continue;
+			if (LaunchAbility.isLaunchable(level, p, level.getBlockState(p)) && LaunchAbility.isExposed(level, p)) return p.immutable();
 		}
-		return best;
+		return null;
+	}
+
+	/**
+	 * Every offset of the block search cube, nearest to its centre first. Equally near ones keep the
+	 * cube's own iteration order, so the block picked is the one a full scan keeping the first
+	 * nearest match would pick.
+	 */
+	private static final BlockPos[] SEARCH_OFFSETS = searchOffsets(PowerConfig.LAUNCH_SEARCH_RADIUS);
+
+	private static BlockPos[] searchOffsets(int r) {
+		List<BlockPos> offsets = new ArrayList<>();
+		for (BlockPos offset : BlockPos.betweenClosed(-r, -r, -r, r, r, r)) offsets.add(offset.immutable());
+		offsets.sort(Comparator.comparingInt(o -> o.getX() * o.getX() + o.getY() * o.getY() + o.getZ() * o.getZ()));
+		return offsets.toArray(new BlockPos[0]);
 	}
 
 	// ---- Keys -----------------------------------------------------------------
