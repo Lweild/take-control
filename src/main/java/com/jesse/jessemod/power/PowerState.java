@@ -83,9 +83,4 @@ public final class PowerState {
 		return ammoQ != lastSentAmmo || energyQ != lastSentEnergy
 				|| overheated != lastSentOverheated || heldIds.size() != lastSentHeldCount;
 	}
-
-	/** Force the next tick to resend everything (e.g. after respawn). */
-	public void invalidateSync() {
-		lastSentAmmo = Integer.MIN_VALUE;
-	}
 }

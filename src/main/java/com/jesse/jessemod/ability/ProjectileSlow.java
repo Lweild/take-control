@@ -1,6 +1,7 @@
 package com.jesse.jessemod.ability;
 
 import com.jesse.jessemod.mixin.AbstractArrowAccessor;
+import com.jesse.jessemod.power.Hitscan;
 import com.jesse.jessemod.skill.SkillTree;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerPlayer;
@@ -63,16 +64,7 @@ public final class ProjectileSlow {
 		Vec3 now = projectile.position();
 		Vec3 before = projectile.oldPosition();
 		if (projectile.tickCount == 0 || before.distanceToSqr(now) > MAX_TRAVEL * MAX_TRAVEL) before = now;
-		return distanceSqrToSegment(center, before, now) <= RADIUS * RADIUS;
-	}
-
-	/** Squared distance from {@code point} to the segment {@code a}-{@code b}. */
-	static double distanceSqrToSegment(Vec3 point, Vec3 a, Vec3 b) {
-		Vec3 ab = b.subtract(a);
-		double lengthSqr = ab.lengthSqr();
-		if (lengthSqr < 1.0E-9) return point.distanceToSqr(a);
-		double t = Math.clamp(point.subtract(a).dot(ab) / lengthSqr, 0.0, 1.0);
-		return point.distanceToSqr(a.add(ab.scale(t)));
+		return Hitscan.distanceSqrToSegment(center, before, now) <= RADIUS * RADIUS;
 	}
 
 	/** Whether the projectile's straight line ahead passes within {@link #AIM_TOLERANCE} of {@code center}. */
