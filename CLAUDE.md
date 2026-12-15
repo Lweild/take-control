@@ -29,7 +29,7 @@ export JAVA_HOME="$HOME/.jdks/temurin-25.0.5.1"
   `jessemod-gametest`). It drives the real game through keybinds/mouse (`TestInput`) and asserts on
   server state. Run only the relevant tests with `-Ptests=` (comma-separated, any order; the full run is
   ~2 min, one test ~40 s): `./gradlew runClientGameTest -Ptests=launch,shield`. Names: `locks`, `skilltree`,
-  `buypoints`, `mastery`, `firing`, `formwheel`, `formdamage`, `chargecontact`, `headshots`, `launch`,
+  `buypoints`, `mastery`, `masterykills`, `firing`, `formwheel`, `formdamage`, `chargecontact`, `headshots`, `launch`,
   `tridentcatch`, `tntcatch`, `seize`, `evade`, `evadestep`, `shield`, `stasisfield`, `levitate`, `levitatewater`,
   `slam`, `hoverhit`, `slaminvuln`, `slammastery`, `soulbound`, `hud`, `hudeditor`, `parrytransfer`.
   Groups are `skills`, `weapon` and `abilities`. Each test starts from
@@ -190,8 +190,11 @@ Weapon in either hand (`outlineVisible`); targeting still runs without it, so La
 the mob is killed on pickup), caught projectile (same id field, drawn by the projectile's own renderer; which ones is the
 `jessemod:launchable_projectiles` entity tag), inventory block, or caught lit TNT (`KIND_TNT`: the PrimedTnt is removed,
 so no fuse; the TNT block state for placing back on cancel, `EntityTypes.TNT` in the id field so a dummy PrimedTnt with a
-pinned fuse draws it blinking; explodes in `impact` on hit / flight end; `placeBack` skips powered spots and drops an item
-if there's no room, never explodes). The server-only `returnStack` is what cancel gives
+pinned fuse draws it blinking; `placeBack` skips powered spots and drops an item if there's no room, never explodes).
+`explodesOnImpact` (lit TNT, or a world/inventory block whose state is TNT): a thrown one explodes wherever its flight ends
+(`hitEntity` / `impact`, no impact damage or collateral; a direct victim's immunity frames are cleared first, like a Charge round's) with one Charge round's blast via the shared `ChargeRoundEntity.blast`
+(`ExplosionInteraction.NONE`, no blocks or fire whatever the gamerules; `blastCenterDamage`, `singleRoundBlastRadius` incl. the
+Charge ultimate's 2x); held/cancelled TNT goes home like any block. Launch objects `ignoreExplosion` (a sibling's blast would deflect them). The server-only `returnStack` is what cancel gives
 back (arrow / trident pickup item, the exact stack, only if `pickup == ALLOWED` / the consumed block item). A thrown
 trident drops its `returnStack` in `shatter` (a Loyalty one becomes a real, already-returning `ThrownTrident` owned by the thrower:
 `returnLoyalTrident`); `settleAll` also settles a trident still in flight (into the inventory). Because the type is `noSave`, a
@@ -230,9 +233,10 @@ that unlocks every ability at levels matching the old defaults (no stat skills),
 **Mastery** opens once the tree is maxed (`SkillData.isTreeMaxed`, or creative: `SkillTree.masteryOpen`). `SkillData`
 also holds per-node mastery levels, unspent mastery points and kill progress; `SkillTree.masteryCap(node)` (points =
 percent of the level 3 bonus, so 2x it; +1 heart / +1 durability for Vitality / Shield; Stasis Field stops at 95%;
-Evade: +1 block a point; Defensive Mastery: 20 points of +5% Ground Slam reach and radius) and the private `mastered(...)` add it into every query, and only while that node is maxed (creative
+Evade: +1 block a point; Defensive Mastery: 50 points of +2% Ground Slam reach and radius) and the private `mastered(...)` add it into every query, and only while that node is maxed (creative
 uses its real mastery, not a maxed one). Points: `SkillManager.buyMasteryPoint` (200 XP) and `onDeath` (30 hostile
-kills). The `SpendSkillPoint` / `BuySkillPoint` payloads carry a `mastery` flag; reset refunds mastery into points,
+kills, each worth `SkillTree.masteryKillTenths`: max health / 20, at least 1, kept in tenths; saved as
+`mastery_kill_tenths`, old saves' whole `mastery_kills` still read). The `SpendSkillPoint` / `BuySkillPoint` payloads carry a `mastery` flag; reset refunds mastery into points,
 but on a maxed tree the screen's reset (`SkillManager.reset`) refunds only mastery (`SkillData.resetMastery`; the
 command still resets everything). Right-click on a node sends `RefundMasteryPoint` (`SkillManager.refundMastery`).
 Shift-click and Shift-right-click send the serverbound `BulkMastery` fill/refund request. The server checks the

@@ -173,7 +173,7 @@ public final class SkillsCommand {
 		if (data.isTreeMaxed() || data.masteryPoints() > 0 || data.masterySpent() > 0) {
 			ctx.getSource().sendSuccess(() -> Component.translatable("commands.jessemod.skills.list.mastery",
 					data.masteryPoints(), data.masterySpent(), SkillTree.TOTAL_MASTERY,
-					data.masteryKills(), SkillTree.MASTERY_KILLS_PER_POINT), false);
+					SkillTree.formatKills(data.masteryKillTenths()), SkillTree.MASTERY_KILLS_PER_POINT), false);
 		}
 		return data.spent();
 	}

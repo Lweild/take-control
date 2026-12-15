@@ -9,6 +9,7 @@ import net.minecraft.network.codec.StreamCodec;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * One player's skill tree: the level of every node plus the ability points not spent yet, and the
@@ -26,7 +27,10 @@ public final class SkillData {
 			Codec.INT.optionalFieldOf("points", 0).forGetter(SkillData::points),
 			Codec.unboundedMap(Codec.STRING, Codec.INT).optionalFieldOf("mastery", Map.of()).forGetter(data -> byId(data.mastery)),
 			Codec.INT.optionalFieldOf("mastery_points", 0).forGetter(SkillData::masteryPoints),
-			Codec.INT.optionalFieldOf("mastery_kills", 0).forGetter(SkillData::masteryKills)
+			// Saves from before kills scaled with health stored whole kills here: read only, never written.
+			Codec.INT.optionalFieldOf("mastery_kills").forGetter(data -> Optional.empty()),
+			Codec.INT.optionalFieldOf("mastery_kill_tenths").forGetter(data ->
+					data.masteryKillTenths == 0 ? Optional.empty() : Optional.of(data.masteryKillTenths))
 	).apply(i, SkillData::fromSaved));
 
 	/** Network form: levels by ordinal (client and server run the same mod version). */
@@ -35,7 +39,7 @@ public final class SkillData {
 			ByteBufCodecs.VAR_INT, SkillData::points,
 			ByteBufCodecs.BYTE_ARRAY, data -> data.mastery.clone(),
 			ByteBufCodecs.VAR_INT, SkillData::masteryPoints,
-			ByteBufCodecs.VAR_INT, SkillData::masteryKills,
+			ByteBufCodecs.VAR_INT, SkillData::masteryKillTenths,
 			SkillData::new);
 
 	/** Level of each node, indexed by {@link SkillNode#ordinal()}. Never modified after construction. */
@@ -44,10 +48,13 @@ public final class SkillData {
 	/** Mastery level of each node (0..{@link SkillTree#masteryCap}), by ordinal. Never modified after construction. */
 	private final byte[] mastery;
 	private final int masteryPoints;
-	/** Hostile kills toward the next mastery point (0..{@link SkillTree#MASTERY_KILLS_PER_POINT} - 1). */
-	private final int masteryKills;
+	/**
+	 * Hostile kills toward the next mastery point, in tenths of a kill (a kill counts by the victim's
+	 * health, see {@link SkillTree#masteryKillTenths}): 0..{@link SkillTree#MASTERY_KILLS_PER_POINT} x 10 - 1.
+	 */
+	private final int masteryKillTenths;
 
-	private SkillData(byte[] levels, int points, byte[] mastery, int masteryPoints, int masteryKills) {
+	private SkillData(byte[] levels, int points, byte[] mastery, int masteryPoints, int masteryKillTenths) {
 		byte[] fixed = new byte[SkillNode.values().length];
 		byte[] fixedMastery = new byte[SkillNode.values().length];
 		int spent = 0;
@@ -64,12 +71,13 @@ public final class SkillData {
 		this.points = Math.clamp(points, 0, SkillNode.TOTAL_LEVELS - spent);
 		this.mastery = fixedMastery;
 		this.masteryPoints = Math.clamp(masteryPoints, 0, SkillTree.TOTAL_MASTERY - masterySpent);
-		this.masteryKills = Math.clamp(masteryKills, 0, SkillTree.MASTERY_KILLS_PER_POINT - 1);
+		this.masteryKillTenths = Math.clamp(masteryKillTenths, 0, SkillTree.MASTERY_KILLS_PER_POINT * 10 - 1);
 	}
 
 	private static SkillData fromSaved(Map<String, Integer> levelsById, int points, Map<String, Integer> masteryById,
-									   int masteryPoints, int masteryKills) {
-		return new SkillData(fromId(levelsById), points, fromId(masteryById), masteryPoints, masteryKills);
+									   int masteryPoints, Optional<Integer> legacyKills, Optional<Integer> killTenths) {
+		int tenths = killTenths.orElseGet(() -> legacyKills.orElse(0) * 10);
+		return new SkillData(fromId(levelsById), points, fromId(masteryById), masteryPoints, tenths);
 	}
 
 	private static byte[] fromId(Map<String, Integer> byId) {
@@ -117,7 +125,7 @@ public final class SkillData {
 	}
 
 	public boolean isEmpty() {
-		return points == 0 && spent() == 0 && masteryPoints == 0 && masterySpent() == 0 && masteryKills == 0;
+		return points == 0 && spent() == 0 && masteryPoints == 0 && masterySpent() == 0 && masteryKillTenths == 0;
 	}
 
 	/** Every node on the way to this one is at max level (node 0, the centre, always is). */
@@ -144,8 +152,14 @@ public final class SkillData {
 		return masteryPoints;
 	}
 
-	public int masteryKills() {
-		return masteryKills;
+	/** Kills toward the next mastery point, in tenths of a kill. */
+	public int masteryKillTenths() {
+		return masteryKillTenths;
+	}
+
+	/** Kills toward the next mastery point (fractional: big mobs count for more). */
+	public double masteryKills() {
+		return masteryKillTenths / 10.0;
 	}
 
 	public int masterySpent() {
@@ -177,30 +191,30 @@ public final class SkillData {
 	public SkillData upgrade(SkillNode node) {
 		byte[] next = levels.clone();
 		next[node.ordinal()]++;
-		return new SkillData(next, points - 1, mastery, masteryPoints, masteryKills);
+		return new SkillData(next, points - 1, mastery, masteryPoints, masteryKillTenths);
 	}
 
 	/** Every level back as points, and every mastery level back as mastery points (kept for when the tree is maxed again). */
 	public SkillData reset() {
 		return new SkillData(new byte[levels.length], points + spent(), new byte[mastery.length],
-				masteryPoints + masterySpent(), masteryKills);
+				masteryPoints + masterySpent(), masteryKillTenths);
 	}
 
 	/** Every mastery level back as mastery points; the tree's levels stay. */
 	public SkillData resetMastery() {
-		return new SkillData(levels, points, new byte[mastery.length], masteryPoints + masterySpent(), masteryKills);
+		return new SkillData(levels, points, new byte[mastery.length], masteryPoints + masterySpent(), masteryKillTenths);
 	}
 
 	/** Unspent points, clamped so spent + unspent stays within the tree's total. */
 	public SkillData withPoints(int newPoints) {
-		return new SkillData(levels, newPoints, mastery, masteryPoints, masteryKills);
+		return new SkillData(levels, newPoints, mastery, masteryPoints, masteryKillTenths);
 	}
 
 	/** Sets a level directly (operator command): no prerequisites, no points spent. */
 	public SkillData withLevel(SkillNode node, int level) {
 		byte[] next = levels.clone();
 		next[node.ordinal()] = (byte) Math.clamp(level, 0, node.maxLevel);
-		return new SkillData(next, points, mastery, masteryPoints, masteryKills);
+		return new SkillData(next, points, mastery, masteryPoints, masteryKillTenths);
 	}
 
 	/** Shared by the skill tooltip and the server transaction. */
@@ -213,40 +227,47 @@ public final class SkillData {
 		if (!bulk) amount = Math.min(1, amount);
 		byte[] next = mastery.clone();
 		next[node.ordinal()] += amount;
-		return new SkillData(levels, points, next, masteryPoints - amount, masteryKills);
+		return new SkillData(levels, points, next, masteryPoints - amount, masteryKillTenths);
 	}
 
 	public SkillData refundMastery(SkillNode node, boolean bulk) {
 		int amount = bulk ? mastery(node) : Math.min(1, mastery(node));
 		byte[] next = mastery.clone();
 		next[node.ordinal()] -= amount;
-		return new SkillData(levels, points, next, masteryPoints + amount, masteryKills);
+		return new SkillData(levels, points, next, masteryPoints + amount, masteryKillTenths);
 	}
 
 	/** Unspent mastery points, clamped so spent + unspent stays within {@link SkillTree#TOTAL_MASTERY}. */
 	public SkillData withMasteryPoints(int newPoints) {
-		return new SkillData(levels, points, mastery, newPoints, masteryKills);
+		return new SkillData(levels, points, mastery, newPoints, masteryKillTenths);
 	}
 
 	/** Sets a mastery level directly (operator command), clamped to the node's cap. */
 	public SkillData withMastery(SkillNode node, int level) {
 		byte[] next = mastery.clone();
 		next[node.ordinal()] = (byte) Math.clamp(level, 0, SkillTree.masteryCap(node));
-		return new SkillData(levels, points, next, masteryPoints, masteryKills);
+		return new SkillData(levels, points, next, masteryPoints, masteryKillTenths);
 	}
 
-	/** One more hostile kill: every {@link SkillTree#MASTERY_KILLS_PER_POINT} kills become a mastery point. */
-	public SkillData addMasteryKill() {
-		int kills = masteryKills + 1;
-		if (kills < SkillTree.MASTERY_KILLS_PER_POINT) return new SkillData(levels, points, mastery, masteryPoints, kills);
-		return new SkillData(levels, points, mastery, masteryPoints + 1, 0);
+	/**
+	 * A hostile kill worth {@code tenths} tenths of a kill: every {@link SkillTree#MASTERY_KILLS_PER_POINT}
+	 * kills become a mastery point (one big kill can give several), the rest carries over. Once mastery
+	 * points are full the progress is dropped (it could never become a point).
+	 */
+	public SkillData addMasteryKills(int tenths) {
+		int perPoint = SkillTree.MASTERY_KILLS_PER_POINT * 10;
+		long total = (long) masteryKillTenths + Math.max(0, tenths);
+		int earned = (int) Math.min(total / perPoint, Integer.MAX_VALUE);
+		int room = SkillTree.TOTAL_MASTERY - masterySpent() - masteryPoints;
+		if (earned >= room) return new SkillData(levels, points, mastery, masteryPoints + Math.max(0, room), 0);
+		return new SkillData(levels, points, mastery, masteryPoints + earned, (int) (total % perPoint));
 	}
 
 	/** Every node at max level, nothing left to spend (mastery kept). */
 	public SkillData withTreeMaxed() {
 		byte[] next = new byte[SkillNode.values().length];
 		for (SkillNode node : SkillNode.values()) next[node.ordinal()] = (byte) node.maxLevel;
-		return new SkillData(next, 0, mastery, masteryPoints, masteryKills);
+		return new SkillData(next, 0, mastery, masteryPoints, masteryKillTenths);
 	}
 
 	/** Every node at max level, nothing left to spend, no mastery. */
@@ -257,17 +278,17 @@ public final class SkillData {
 	@Override
 	public boolean equals(Object o) {
 		return o instanceof SkillData other && points == other.points && Arrays.equals(levels, other.levels)
-				&& masteryPoints == other.masteryPoints && masteryKills == other.masteryKills && Arrays.equals(mastery, other.mastery);
+				&& masteryPoints == other.masteryPoints && masteryKillTenths == other.masteryKillTenths && Arrays.equals(mastery, other.mastery);
 	}
 
 	@Override
 	public int hashCode() {
-		return ((31 * Arrays.hashCode(levels) + points) * 31 + Arrays.hashCode(mastery)) * 31 + masteryPoints * 64 + masteryKills;
+		return ((31 * Arrays.hashCode(levels) + points) * 31 + Arrays.hashCode(mastery)) * 31 + masteryPoints * 512 + masteryKillTenths;
 	}
 
 	@Override
 	public String toString() {
 		return "SkillData" + byId(levels) + " points=" + points + " mastery=" + byId(mastery)
-				+ " masteryPoints=" + masteryPoints + " masteryKills=" + masteryKills;
+				+ " masteryPoints=" + masteryPoints + " masteryKills=" + SkillTree.formatKills(masteryKillTenths);
 	}
 }

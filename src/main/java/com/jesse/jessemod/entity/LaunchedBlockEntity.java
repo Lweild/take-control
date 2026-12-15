@@ -36,7 +36,6 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.AABB;
@@ -58,9 +57,12 @@ import net.minecraft.world.phys.shapes.CollisionContext;
  * RETURNING: launch was cancelled; a world block flies home and re-places itself, an
  * inventory block flies back into the owner's inventory. A cancelled body just dissolves
  * (it's dead), a cancelled arrow or trident drops as an item (if it could be picked up), other
- * projectiles fizzle, lit TNT flies home and is placed as unlit TNT.<br>
- * A thrown trident drops as its item where it hits (same stack: nothing is lost or duplicated);
- * thrown TNT explodes where it hits, credited to the owner.
+ * projectiles fizzle, lit TNT flies home and is placed as unlit TNT; an unlit TNT block comes back
+ * like any other block. Held or cancelled TNT never explodes.<br>
+ * A thrown trident drops as its item where it hits (same stack: nothing is lost or duplicated).
+ * Thrown TNT ({@link #explodesOnImpact}: caught lit TNT, or an unlit TNT block from the world or the
+ * inventory) explodes wherever its flight ends, with one Charge round's blast credited to the owner
+ * (no block damage, no fire: {@link ChargeRoundEntity#blast}); that blast replaces the impact hit.
  * <p>
  * Impact damage gets the owner's Launch skill bonuses (see {@link SkillTree#launchDamageMultiplier}).
  * A thrown fireball never explodes or sets fires: it hits like any other projectile.
@@ -265,6 +267,20 @@ public class LaunchedBlockEntity extends Entity {
 
 	public boolean isTnt() {
 		return getKind() == KIND_TNT;
+	}
+
+	/** Plain TNT as a block (caught lit TNT, or an unlit TNT block): placing it by redstone power would light it. */
+	private boolean isTntBlock() {
+		return getKind() != KIND_BODY && getKind() != KIND_PROJECTILE && getBlockState().is(Blocks.TNT);
+	}
+
+	/**
+	 * Goes off with one Charge round's blast where its flight ends, instead of shattering: caught lit TNT,
+	 * and an unlit TNT block picked out of the world or taken from the inventory. Only when thrown:
+	 * held, cancelled or settled it's put back (placed, or returned to the inventory) and never explodes.
+	 */
+	public boolean explodesOnImpact() {
+		return isTnt() || isTntBlock();
 	}
 
 	/** A caught trident: it drops as its item wherever it ends up, so it's never lost. */
@@ -494,6 +510,12 @@ public class LaunchedBlockEntity extends Entity {
 	 */
 	public void settleNow(ServerPlayer owner) {
 		if (!(level() instanceof ServerLevel serverLevel) || isRemoved()) return;
+		if (isLaunched() && explodesOnImpact()) {
+			// Thrown TNT is a blast either way; it never lands back as a block. (settleAll leaves thrown
+			// objects to finish their flight, so this is only a guard.)
+			explode(serverLevel, owner);
+			return;
+		}
 		switch (getKind()) {
 			case KIND_BODY -> dissolve();
 			case KIND_PROJECTILE -> {
@@ -528,14 +550,14 @@ public class LaunchedBlockEntity extends Entity {
 
 	/**
 	 * Re-place the block at its origin (or just above it if something now occupies that spot).
-	 * TNT skips spots next to redstone power, which would light it again; if there's nowhere to
-	 * put it, TNT drops as an item instead of shattering.
+	 * TNT (lit TNT caught, or an unlit TNT block) skips spots next to redstone power, which would
+	 * light it; if there's nowhere to put it, TNT drops as an item instead of shattering.
 	 */
 	private void placeBack(ServerLevel level) {
 		BlockState state = getBlockState();
 		for (int up = 0; up <= 3; up++) {
 			BlockPos pos = getOrigin().above(up);
-			if (isTnt() && level.hasNeighborSignal(pos)) continue;
+			if (isTntBlock() && level.hasNeighborSignal(pos)) continue;
 			if (level.getBlockState(pos).canBeReplaced() && level.isUnobstructed(state, pos, CollisionContext.empty())) {
 				level.setBlockAndUpdate(pos, state);
 				level.playSound(null, pos, state.getSoundType().getPlaceSound(), SoundSource.BLOCKS, 1.0f, 0.9f);
@@ -545,7 +567,7 @@ public class LaunchedBlockEntity extends Entity {
 				return;
 			}
 		}
-		if (isTnt()) {
+		if (isTntBlock()) {
 			returnStack = new ItemStack(Items.TNT);
 			dropProjectile();
 			return;
@@ -577,8 +599,8 @@ public class LaunchedBlockEntity extends Entity {
 				return;
 			}
 			if (blockHit.getType() != HitResult.Type.MISS) {
-				// Lit TNT goes off just in front of the face it hit, not inside the block.
-				Vec3 at = isTnt() ? hitEnd.subtract(vel.normalize().scale(0.5)) : hitEnd;
+				// TNT goes off just in front of the face it hit, not inside the block.
+				Vec3 at = explodesOnImpact() ? hitEnd.subtract(vel.normalize().scale(0.5)) : hitEnd;
 				setPos(at.x, at.y - halfHeight(), at.z);
 				impact(serverLevel, owner);
 				return;
@@ -603,7 +625,10 @@ public class LaunchedBlockEntity extends Entity {
 		setPos(end.x, end.y - halfHeight(), end.z);
 	}
 
-	/** Base impact damage for whatever this is: dense things hit hardest, then projectiles. */
+	/**
+	 * Base impact damage for whatever this is: dense things hit hardest, then projectiles. Thrown TNT
+	 * ({@link #explodesOnImpact}) never deals it: its blast replaces the hit.
+	 */
 	public float impactDamage() {
 		return switch (getKind()) {
 			case KIND_PROJECTILE -> PowerConfig.LAUNCH_ARROW_DAMAGE;
@@ -627,9 +652,12 @@ public class LaunchedBlockEntity extends Entity {
 	}
 
 	private void hitEntity(ServerLevel level, Entity victim, Player owner, Vec3 vel) {
-		if (isTnt()) {
-			// No impact damage: the blast does the work.
+		if (explodesOnImpact()) {
+			// No impact damage (and no collateral): the blast does the work.
 			setPos(victim.getX(), victim.getY() + victim.getBbHeight() * 0.5 - halfHeight(), victim.getZ());
+			// Like a Charge round's contact: clear the direct victim's immunity frames, or a hit just
+			// before (another TNT, a weapon shot) would swallow most of the blast.
+			if (owner != null && Hitscan.canHit(owner, victim)) victim.invulnerableTime = 0;
 			explode(level, owner);
 			return;
 		}
@@ -678,9 +706,9 @@ public class LaunchedBlockEntity extends Entity {
 		}
 	}
 
-	/** A thrown object ends its flight: lit TNT explodes, anything else shatters. Server only. */
+	/** A thrown object ends its flight: TNT explodes, anything else shatters. Server only. */
 	private void impact(ServerLevel level, Player owner) {
-		if (isTnt()) {
+		if (explodesOnImpact()) {
 			explode(level, owner);
 		} else {
 			shatter();
@@ -688,28 +716,27 @@ public class LaunchedBlockEntity extends Entity {
 	}
 
 	/**
-	 * Thrown TNT goes off like vanilla TNT (power 4, breaks blocks per the TNT gamerules; nothing
-	 * if {@code tntExplodes} is off), the blast credited to the owner.
+	 * Thrown TNT goes off with one Charge round's blast (the owner's one-round Charge radius, the
+	 * Charge ultimate's 2x included, and centre damage with their Charge damage bonuses), credited to
+	 * the owner and sparing them and their seized mobs. It never breaks blocks or lights fires,
+	 * whatever the {@code tntExplodes} / {@code mobGriefing} gamerules say. TNT's big puff and boom.
+	 * An owner who is gone (logged out) gets the base numbers.
 	 */
 	private void explode(ServerLevel level, Player owner) {
 		if (isRemoved()) return;
 		Vec3 c = center();
-		if (level.getGameRules().get(GameRules.TNT_EXPLODES)) {
-			level.explode(this, level.damageSources().explosion(this, owner), null, c.x, c.y, c.z,
-					TNT_EXPLOSION_POWER, false, Level.ExplosionInteraction.TNT);
-		} else {
-			level.sendParticles(ParticleTypes.POOF, c.x, c.y, c.z, 10, 0.3, 0.3, 0.3, 0.02);
-		}
+		ChargeRoundEntity.blast(level, this, owner, c, ChargeRoundEntity.blastCenterDamage(owner),
+				ChargeRoundEntity.singleRoundBlastRadius(owner));
+		// The blast's own puff is the small one; TNT should look like TNT.
+		level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, c.x, c.y, c.z, 1, 0, 0, 0, 0);
+		returnStack = ItemStack.EMPTY; // an inventory TNT was used up
 		discard();
 	}
 
-	/** Vanilla TNT's explosion power. */
-	private static final float TNT_EXPLOSION_POWER = 4.0f;
-
 	/**
 	 * Break apart on impact (blocks: block particles and break sound; bodies: a burst). A trident
-	 * drops as its item (a Loyalty one flies back to the thrower). Server only. Lit TNT doesn't come here: it explodes in {@link #impact},
-	 * or drops as an item when {@link #placeBack} finds no room.
+	 * drops as its item (a Loyalty one flies back to the thrower). Server only. TNT doesn't come here: thrown, it explodes
+	 * in {@link #impact}; it drops as an item when {@link #placeBack} finds no room.
 	 */
 	public void shatter() {
 		if (!(level() instanceof ServerLevel serverLevel) || isRemoved()) return;
@@ -772,6 +799,15 @@ public class LaunchedBlockEntity extends Entity {
 	@Override
 	public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
 		return false;
+	}
+
+	/**
+	 * Blasts (a sibling TNT's, a Charge round's) don't push Launch objects: a thrown one would be
+	 * knocked off its line, as Charge rounds were.
+	 */
+	@Override
+	public boolean ignoreExplosion(net.minecraft.world.level.Explosion explosion) {
+		return true;
 	}
 
 	@Override

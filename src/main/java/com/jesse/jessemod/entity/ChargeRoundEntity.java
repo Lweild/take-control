@@ -3,8 +3,10 @@ package com.jesse.jessemod.entity;
 import com.jesse.jessemod.ability.SeizeAbility;
 import com.jesse.jessemod.power.Hitscan;
 import com.jesse.jessemod.power.PowerConfig;
+import com.jesse.jessemod.power.WeaponForm;
 import com.jesse.jessemod.registry.ModDamageTypes;
 import com.jesse.jessemod.registry.ModEntities;
+import com.jesse.jessemod.skill.SkillTree;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -297,9 +299,7 @@ public class ChargeRoundEntity extends Entity {
 			Vec3 p = from.add(gap.scale(i / (double) TRAIL_STEPS));
 			level.sendParticles(CORE, true, true, p.x, p.y, p.z, 1, 0, 0, 0, 0);
 		}
-		DamageSource source = level.damageSources().explosion(this, owner);
-		// Vanilla reaches entities within 2 x power, so power = radius / 2. Damage is ours (see below).
-		level.explode(this, source, new SparingCalculator(owner, blastDamage), at.x, at.y, at.z, blastRadius / 2f, false, Level.ExplosionInteraction.NONE);
+		blast(level, this, owner, at, blastDamage, blastRadius);
 		// A burst of fire filling the blast, so its size reads at a glance.
 		level.sendParticles(ParticleTypes.FLAME, at.x, at.y, at.z, (int) (blastRadius * 8),
 				blastRadius * 0.35, blastRadius * 0.2, blastRadius * 0.35, 0.08);
@@ -311,6 +311,39 @@ public class ChargeRoundEntity extends Entity {
 					blastRadius * 0.3, blastRadius * 0.15, blastRadius * 0.3, 0.0);
 		}
 		discard();
+	}
+
+	/**
+	 * A Charge blast at {@code at}, without the round's own fire burst: no block damage and no fire
+	 * (whatever the gamerules say), the {@link SparingCalculator} rules (spares {@code owner}, their
+	 * seized mobs, dropped items and XP; {@code centerDamage} at the centre falling off to a quarter at
+	 * {@code radius}). Vanilla's small explosion puff and sound. Shared with thrown TNT
+	 * ({@link LaunchedBlockEntity}), which goes off like one Charge round.
+	 */
+	public static void blast(ServerLevel level, Entity source, Entity owner, Vec3 at, float centerDamage, float radius) {
+		DamageSource damageSource = level.damageSources().explosion(source, owner);
+		// Vanilla reaches entities within 2 x power, so power = radius / 2. Damage is ours (see below).
+		level.explode(source, damageSource, new SparingCalculator(owner, centerDamage), at.x, at.y, at.z, radius / 2f,
+				false, Level.ExplosionInteraction.NONE);
+	}
+
+	/**
+	 * Centre damage of one Charge round's blast fired by {@code owner}: {@link PowerConfig#CHARGE_BLAST_DAMAGE}
+	 * with everything that scales Charge damage (as in {@code WeaponFiring.fireCharge}); the bare config value
+	 * without an owner.
+	 */
+	public static float blastCenterDamage(Player owner) {
+		return owner == null ? PowerConfig.CHARGE_BLAST_DAMAGE
+				: PowerConfig.CHARGE_BLAST_DAMAGE * SkillTree.weaponDamageMultiplier(owner, WeaponForm.CHARGE);
+	}
+
+	/**
+	 * Blast radius of a one-round Charge shot by {@code owner}: {@code CHARGE_BLAST_RADIUS[0]}, doubled by
+	 * the Charge ultimate like every Charge round's (as in {@code WeaponFiring.fireCharge}).
+	 */
+	public static float singleRoundBlastRadius(Player owner) {
+		float radius = PowerConfig.CHARGE_BLAST_RADIUS[0];
+		return owner == null ? radius : radius * SkillTree.chargeBlastRadiusMultiplier(owner);
 	}
 
 	/**

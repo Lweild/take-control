@@ -102,7 +102,7 @@ fully maxed tree.** The tree is saved with the player and kept on death.
 | | 5 | Weapon Mastery | **Grip:** a shot that hits gives its ammo back. **Shatter:** +4 pellets (12) and 1.5× the spread. **Spin:** 2.25× the fire rate (22.5 shots/s), 1.2× damage (multiplies Firepower) and a quarter of the ammo per shot. **Pierce:** no charging; fires on click, once per second, +100% damage. **Charge:** 2× the blast radius, +75% damage |
 | Offensive | 1 | Seize | Unlocks Seize on enemies at or below 10 / 20 / 30% health |
 | | 2 | Efficient Launch | Launch costs 10 / 20 / 30% less energy |
-| | 3 | Catch | Launch catches projectiles (arrows, tridents, fireballs, wind charges, shulker bullets...) and lit TNT; thrown back, projectiles hit 15 / 30 / 45% harder. Caught fireballs never explode; caught TNT explodes only when thrown |
+| | 3 | Catch | Launch catches projectiles (arrows, tridents, fireballs, wind charges, shulker bullets...) and lit TNT; thrown back, projectiles hit 15 / 30 / 45% harder. Caught fireballs never explode; caught TNT explodes only when thrown (one Charge round's blast, no block damage) |
 | | 4 | Heavy Launch | +40 / 60 / 80% Launch damage (collateral hits too); level 1 unlocks launching from the inventory |
 | | 5 | Launch Mastery | Hold up to 3 objects, and pick up weakened mobs |
 
@@ -113,10 +113,12 @@ the base values from the settings. Which projectiles Catch can grab is the
 ### Mastery
 
 Once **every skill is maxed** (all 52 points spent; creative counts), mastery opens. **Mastery points**
-come from the Buy button, which now trades **200 XP** for one, or from **killing 30 hostile mobs**
-(your own seized mobs don't count; the header shows how many kills are left). Click a skill with a
+come from the Buy button, which now trades **200 XP** for one, or from **30 hostile kills**
+(your own seized mobs don't count; the header shows how many kills are left). Big mobs count for more:
+a kill is worth one per 10 hearts of the mob's max health, never less than one (zombie or spider 1,
+a 14-heart mob 1.4, Wither 15), and one big kill can earn several points at once. Click a skill with a
 mastery point to raise its level 3 bonus by **1%** (Vitality: +1 heart, Shield: +1 durability), up to
-**twice the level 3 value** (Defensive Mastery: +5% Ground Slam reach and blast radius a point). A gold bar under each skill shows how far its mastery has gone.
+**twice the level 3 value** (Defensive Mastery: +2% Ground Slam reach and blast radius a point, 50 points). A gold bar under each skill shows how far its mastery has gone.
 
 | Skill | Level 3 | Mastery max (points) |
 |---|---|---|
@@ -129,7 +131,7 @@ mastery point to raise its level 3 bonus by **1%** (Vitality: +1 heart, Shield: 
 | Light Step | 30% cheaper Evade, 10% ammo back | 60%, 20% (30; the ammo back stops at 20%) |
 | Stasis Field | 60% slower projectiles | 95% (35; capped there so projectiles never freeze) |
 | Shield | 45 durability | 90 (45) |
-| Defensive Mastery | Ground Slam: 48-block reach, 4-block blast | 96 blocks, 8 blocks (20; +5% of each a point) |
+| Defensive Mastery | Ground Slam: 48-block reach, 4-block blast | 96 blocks, 8 blocks (50; +2% of each a point) |
 | Extended Magazine | +60% max ammo | +120% (60) |
 | Firepower | +75% weapon damage | +150% (75) |
 | Cooling | +45% ammo regen | +90% (45) |
@@ -162,7 +164,7 @@ Operators can also hand points out (op level 2):
 /jessemod skills mastery set <players> <skill> <level>   # clamped to the skill's mastery max
 ```
 
-Spent plus unspent points never go over 52 (mastery: 720). Skill ids: `core_speed`, `core_energy`,
+Spent plus unspent points never go over 52 (mastery: 750). Skill ids: `core_speed`, `core_energy`,
 `core_energy_regen`, `core_health`, `core_mastery`, `evade`, `evade_mastery`, `projectile_slow`,
 `shield`, `defensive_mastery`, `weapon_forms`, `weapon_ammo`, `weapon_damage`, `weapon_cooling`,
 `weapon_ultimate`, `seize`, `launch_efficiency`, `launch_projectiles`, `launch_power`,
@@ -275,10 +277,17 @@ crosshair isn't on one, the nearest exposed block near where you look is picked.
   comes back twice; a Drowned's or creative-thrown trident has no item to drop. A throw that would fly out of the
   area the game is simulating around players ends there (the trident drops, TNT goes off).
 - **Lit TNT** (with Catch, same reach as projectiles): its fuse **stops** the moment you catch it, so you can hold
-  it as long as you like. Launch throws it like a projectile and it **explodes where it hits** (vanilla TNT power,
-  credited to you; nothing if the `tntExplodes` gamerule is off). Cancel Launch extinguishes it: it flies back to
-  where you caught it and is placed as unlit TNT (or a spot above, never next to redstone power; if there's no
-  room it drops as a TNT item). Dying, logging out or changing dimension while holding it does the same.
+  it as long as you like. Launch throws it like a projectile and it **explodes where it hits**. Cancel Launch
+  extinguishes it: it flies back to where you caught it and is placed as unlit TNT (or a spot above, never next to
+  redstone power; if there's no room it drops as a TNT item). Dying, logging out or changing dimension while holding
+  it does the same.
+- **Unlit TNT** (a TNT block picked out of the world, or Sneak + Launch with TNT in the offhand / hotbar) also
+  explodes where a throw ends instead of shattering, and also aims at the crosshair. Cancelled, it comes back like
+  any block (placed back, or back into your inventory) and never explodes.
+- **TNT blast** (lit or unlit, whenever a thrown TNT's flight ends: a hit, a wall, out of range): the same as **one
+  Charge round's** blast, 24 damage at the centre falling to a quarter at the edge of a 3-block radius (6 with the
+  Charge ultimate), scaled by your Charge damage bonuses. It **never breaks blocks or starts fires**, whatever the
+  gamerules say, and spares you and your seized mobs. It replaces the impact hit (no Launch damage, no collateral).
 - **Collateral:** projectiles and dense objects keep going through their target: mobs up to 4 blocks
   behind it, along the flight line, take 75% of the hit. Walls stop them.
 - **From the inventory** (Sneak + Launch): the block or arrow is used up when thrown (cancelling gives it

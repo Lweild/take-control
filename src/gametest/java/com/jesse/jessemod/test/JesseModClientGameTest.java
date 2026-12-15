@@ -41,6 +41,9 @@ import com.jesse.jessemod.skill.SkillData;
 import com.jesse.jessemod.skill.SkillManager;
 import com.jesse.jessemod.skill.SkillNode;
 import com.jesse.jessemod.skill.SkillTree;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.mojang.serialization.JsonOps;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -129,6 +132,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		tests.put("skilltree", this::testSkillTree);
 		tests.put("buypoints", this::testBuySkillPoints);
 		tests.put("mastery", this::testMastery);
+		tests.put("masterykills", this::testMasteryKills);
 		tests.put("firing", this::testFiringAndAiming);
 		tests.put("formwheel", this::testFormWheel);
 		tests.put("formdamage", this::testFormDamage);
@@ -157,7 +161,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 	/** Shorthands for several tests at once. */
 	private static final Map<String, List<String>> GROUPS = Map.of(
-			"skills", List.of("locks", "skilltree", "buypoints", "mastery"),
+			"skills", List.of("locks", "skilltree", "buypoints", "mastery", "masterykills"),
 			"weapon", List.of("firing", "formwheel", "formdamage", "chargecontact", "headshots"),
 			"abilities", List.of("launch", "tridentcatch", "tntcatch", "seize", "evade", "evadestep", "shield", "stasisfield",
 					"levitate", "levitatewater", "slam", "hoverhit", "slaminvuln", "slammastery", "parrytransfer"));
@@ -903,6 +907,88 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 		server.runOnServer(s -> SkillManager.set(player(s), saved));
 		setXpLevel(0);
+		clearArena();
+		refill();
+	}
+
+	/** A hostile mob with {@code maxHealth} killed by the player (the real death path); the kill progress after, in tenths. */
+	private int killHostile(float maxHealth) {
+		int id = spawnTestZombie(floorPos(3, 0), maxHealth, 0.0);
+		return server.computeOnServer(s -> {
+			ServerPlayer p = player(s);
+			Zombie z = (Zombie) p.level().getEntity(id);
+			check(Math.abs(z.getMaxHealth() - maxHealth) < 1.0E-3f, "the test zombie should have " + maxHealth + " max health, has " + z.getMaxHealth());
+			z.hurtServer(p.level(), p.damageSources().playerAttack(p), 100000f);
+			check(z.isDeadOrDying(), "the test zombie should die");
+			return SkillTree.data(p).masteryKillTenths();
+		});
+	}
+
+	/** {@code data} with exactly {@code tenths} kill progress (through the saved form: there's no setter on purpose). */
+	private static SkillData withKillTenths(SkillData data, int tenths) {
+		JsonObject json = SkillData.CODEC.encodeStart(JsonOps.INSTANCE, data).getOrThrow().getAsJsonObject();
+		json.remove("mastery_kill_tenths");
+		if (tenths > 0) json.addProperty("mastery_kill_tenths", tenths);
+		return SkillData.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow();
+	}
+
+	private static SkillData decodeSkills(String json) {
+		return SkillData.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(json)).getOrThrow();
+	}
+
+	/**
+	 * Mastery kills scale with the victim's max health: one kill per 10 hearts, at least one (20 HP 1,
+	 * 16 HP 1, 28 HP 1.4, 200 HP 10); the remainder carries over a point; full mastery drops it; old
+	 * saves (whole kills) still load.
+	 */
+	private void testMasteryKills(ClientGameTestContext ctx) {
+		SkillData saved = skills();
+		server.runOnServer(s -> SkillManager.set(player(s), SkillData.maxed().withMasteryPoints(0)));
+		ctx.waitTicks(3);
+		check(skills().isTreeMaxed() && skills().masteryKillTenths() == 0 && skills().masteryPoints() == 0, "start: maxed tree, no progress, " + skills());
+
+		check(killHostile(20f) == 10, "a 20 HP (10-heart) mob should count 1 kill, " + skills());
+		check(killHostile(16f) == 20, "a 16 HP mob should still count 1 kill (the minimum), " + skills());
+		check(killHostile(28f) == 34, "a 28 HP (14-heart) mob should count 1.4 kills, " + skills());
+		check(skills().masteryKills() == 3.4 && SkillTree.formatKills(34).equals("3.4") && SkillTree.formatKills(30).equals("3"),
+				"progress should read 3.4 kills, " + skills());
+		check(killHostile(200f) == 134 && skills().masteryPoints() == 0, "a 200 HP (100-heart) mob should count 10 kills, " + skills());
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> SkillTree.data(mc.player).masteryKillTenths()) == 134, "the client should see the same progress");
+		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
+		ctx.waitForScreen(SkillTreeScreen.class);
+		ctx.waitTicks(3);
+		ctx.takeScreenshot("jessemod_mastery_kill_progress"); // "Next point in 16.6 kills"
+		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
+		ctx.waitTicks(3);
+
+		// Across a point: 25 kills + a 15-kill mob (300 HP) -> 1 point, 10 kills left.
+		server.runOnServer(s -> SkillManager.set(player(s), withKillTenths(SkillTree.data(player(s)), 250)));
+		check(skills().masteryKillTenths() == 250, "progress should be set to 25 kills, " + skills());
+		check(killHostile(300f) == 100 && skills().masteryPoints() == 1, "25 + 15 kills should give 1 point and leave 10, " + skills());
+		// One big kill can give several points: 10 + 50 kills (1000 HP) -> 2 points, nothing left.
+		check(killHostile(1000f) == 0 && skills().masteryPoints() == 3, "10 + 50 kills should give 2 points and leave 0, " + skills());
+
+		// Room for just one more mastery point: a big kill gives that one and drops the rest; then kills stop counting.
+		server.runOnServer(s -> {
+			SkillData d = SkillTree.data(player(s));
+			SkillManager.set(player(s), withKillTenths(d.withMasteryPoints(SkillTree.TOTAL_MASTERY - d.masterySpent() - 1), 0));
+		});
+		int points = skills().masteryPoints();
+		check(killHostile(1000f) == 0 && skills().masteryPoints() == points + 1 && skills().masteryPointsFull(),
+				"with room for one point a 50-kill mob should give just that point, " + skills());
+		check(killHostile(200f) == 0 && skills().masteryPoints() == points + 1, "kills stop counting once mastery points are full, " + skills());
+
+		// Saves: old ones stored whole kills; new ones store tenths and never write the old field.
+		check(decodeSkills("{\"mastery_kills\": 7}").masteryKillTenths() == 70, "an old save's 7 kills should load as 7");
+		check(decodeSkills("{\"mastery_kills\": 7, \"mastery_kill_tenths\": 34}").masteryKillTenths() == 34, "tenths win over the old field");
+		check(decodeSkills("{}").masteryKillTenths() == 0, "no field: no progress");
+		SkillData progress = withKillTenths(SkillData.maxed(), 34);
+		JsonObject encoded = SkillData.CODEC.encodeStart(JsonOps.INSTANCE, progress).getOrThrow().getAsJsonObject();
+		check(!encoded.has("mastery_kills") && encoded.get("mastery_kill_tenths").getAsInt() == 34
+				&& SkillData.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow().equals(progress), "progress should save as tenths and load back, " + encoded);
+
+		server.runOnServer(s -> SkillManager.set(player(s), saved));
 		clearArena();
 		refill();
 	}
@@ -3043,7 +3129,11 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		return server.computeOnServer(s -> player(s).level().getEntities(EntityTypes.TNT, e -> true).size());
 	}
 
-	/** Lit TNT: caught, its fuse stops (held past it, nothing happens); thrown, it explodes; cancelled, it's unlit TNT again. */
+	/**
+	 * Lit TNT: caught, its fuse stops (held past it, nothing happens); cancelled, it's unlit TNT again. Thrown
+	 * TNT (caught lit, an unlit world block, or from the inventory) goes off with one Charge round's blast and
+	 * breaks no blocks; cancelled unlit TNT comes back (placed, or to the inventory) without exploding.
+	 */
 	private void testTntCatch(ClientGameTestContext ctx) {
 		Vec3 spot = floorPos(0, -4);
 		int tntId = spawnLitTnt(spot, 40);
@@ -3077,12 +3167,14 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		check(server.computeOnServer(s -> player(s).level().getBlockState(origin.below()).is(Blocks.STONE)), "cancelled TNT must not explode");
 		check(server.computeOnServer(s -> PowerManager.get(player(s)).energy) >= PowerConfig.MAX_ENERGY - 1f, "cancelling should refund the energy");
 
-		// Thrown with R: it explodes at the target.
+		// Thrown with R: one Charge round's blast at the target, and no block is broken.
 		clearArena();
 		refill();
 		int secondId = spawnLitTnt(spot, 40);
 		Vec3 target = floorPos(0, -10);
-		spawnZombie(target);
+		Vec3 bystander = floorPos(-2, -10);
+		int targetId = spawnTestZombie(target, 100f, 0.0);
+		int bystanderId = spawnTestZombie(bystander, 100f, 0.0);
 		BlockPos beside = base.offset(1, 0, -10);
 		server.runOnServer(s -> player(s).level().setBlockAndUpdate(beside, Blocks.COBBLESTONE.defaultBlockState()));
 		ctx.getInput().lookAt(base.offset(0, 0, -4));
@@ -3096,11 +3188,153 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(3);
 		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
 		ctx.waitTicks(20);
-		check(server.computeOnServer(s -> zombiesNear(s, target, 2.0).isEmpty()), "thrown TNT should explode on the zombie and kill it");
-		check(server.computeOnServer(s -> player(s).level().getBlockState(beside).isAir()), "thrown TNT should explode like TNT (breaking blocks)");
-		check(litTntCount() == 0 && server.computeOnServer(s -> player(s).level().getEntities(ModEntities.LAUNCHED_BLOCK, e -> true).isEmpty()),
-				"nothing should be left after the explosion");
+		checkTntBlast(targetId, bystanderId, "thrown lit TNT");
+		check(server.computeOnServer(s -> player(s).level().getBlockState(beside).is(Blocks.COBBLESTONE)), "thrown TNT must not break blocks");
+		checkFloorIntact("thrown lit TNT");
+		check(litTntCount() == 0 && launchObjectCount() == 0, "nothing should be left after the explosion");
+
+		// An unlit TNT block from the world: thrown, it explodes too (here killing a plain zombie), breaking nothing.
 		clearArena();
+		refill();
+		BlockPos tntBlock = base.offset(0, 0, -4);
+		server.runOnServer(s -> {
+			player(s).level().setBlockAndUpdate(tntBlock, Blocks.TNT.defaultBlockState());
+			player(s).level().setBlockAndUpdate(beside, Blocks.COBBLESTONE.defaultBlockState());
+		});
+		spawnZombie(target);
+		ctx.getInput().lookAt(tntBlock);
+		ctx.waitTicks(4);
+		check(tntBlock.equals(ctx.computeOnClient(mc -> ClientAbilityController.highlightedBlock())), "an unlit TNT block should be a Launch target");
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().explodesOnImpact()
+				&& !heldObjects(s).getFirst().isTnt() && player(s).level().getBlockState(tntBlock).isAir()), "Launch should pick up the TNT block (unlit)");
+		check(litTntCount() == 0, "picking up a TNT block must not light it");
+		ctx.getInput().lookAt(base.offset(0, 1, -10));
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(20);
+		check(server.computeOnServer(s -> zombiesNear(s, target, 2.0).isEmpty()), "a thrown TNT block should explode on the zombie and kill it");
+		check(server.computeOnServer(s -> player(s).level().getBlockState(beside).is(Blocks.COBBLESTONE)), "a thrown TNT block must not break blocks");
+		checkFloorIntact("thrown TNT block");
+		check(litTntCount() == 0 && launchObjectCount() == 0 && itemCount(Items.TNT) == 0
+						&& server.computeOnServer(s -> !player(s).level().getBlockState(tntBlock).is(Blocks.TNT)),
+				"a thrown TNT block is used up: no TNT block, item, lit TNT or Launch object left");
+
+		// Cancel on an unlit world TNT: back in place, nothing explodes.
+		clearArena();
+		refill();
+		server.runOnServer(s -> player(s).level().setBlockAndUpdate(tntBlock, Blocks.TNT.defaultBlockState()));
+		ctx.getInput().lookAt(tntBlock);
+		ctx.waitTicks(4);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		check(heldCount() == 1, "Launch should pick up the TNT block to cancel");
+		ctx.getInput().lookAt(180f, -10f); // look away so it has to fly back
+		ctx.waitTicks(5);
+		ctx.getInput().pressKey(ModKeyMappings.CANCEL_LAUNCH);
+		ctx.waitTicks(30);
+		check(server.computeOnServer(s -> player(s).level().getBlockState(tntBlock).is(Blocks.TNT)), "Cancel Launch should put the TNT block back");
+		check(litTntCount() == 0 && heldCount() == 0 && launchObjectCount() == 0, "a cancelled TNT block must not be lit or still flying");
+		checkFloorIntact("cancelled TNT block");
+
+		// TNT from the inventory (Sneak + Launch): thrown, it explodes; cancelled, it comes back.
+		clearArena();
+		refill();
+		server.runOnServer(s -> player(s).setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.TNT, 2)));
+		int invTargetId = spawnTestZombie(target, 100f, 0.0);
+		int invBystanderId = spawnTestZombie(bystander, 100f, 0.0);
+		server.runOnServer(s -> player(s).level().setBlockAndUpdate(beside, Blocks.COBBLESTONE.defaultBlockState()));
+		ctx.getInput().lookAt(base.offset(0, 1, -10));
+		ctx.waitTicks(3);
+		sneakLaunch(ctx);
+		check(server.computeOnServer(s -> heldObjects(s).size() == 1 && heldObjects(s).getFirst().isFromInventory()
+				&& heldObjects(s).getFirst().getBlockState().is(Blocks.TNT)), "Sneak + Launch should hold a TNT from the offhand");
+		check(server.computeOnServer(s -> player(s).getOffhandItem().getCount() == 1), "one TNT should be used up");
+		ctx.waitTicks(4);
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(20);
+		checkTntBlast(invTargetId, invBystanderId, "thrown inventory TNT");
+		check(server.computeOnServer(s -> player(s).level().getBlockState(beside).is(Blocks.COBBLESTONE)), "a thrown inventory TNT must not break blocks");
+		checkFloorIntact("thrown inventory TNT");
+		check(litTntCount() == 0 && launchObjectCount() == 0 && itemCount(Items.TNT) == 0
+						&& server.computeOnServer(s -> player(s).getInventory().countItem(Items.TNT) == 1),
+				"a thrown inventory TNT is used up (one left, nothing dropped)");
+		refill();
+		sneakLaunch(ctx);
+		check(server.computeOnServer(s -> PowerManager.get(player(s)).heldIds.size() == 1 && player(s).getOffhandItem().isEmpty()), "Sneak + Launch should take the last TNT");
+		ctx.getInput().pressKey(ModKeyMappings.CANCEL_LAUNCH);
+		ctx.waitTicks(20);
+		check(heldCount() == 0 && litTntCount() == 0 && launchObjectCount() == 0, "a cancelled inventory TNT must not be lit or still flying");
+		check(server.computeOnServer(s -> player(s).getInventory().countItem(Items.TNT) == 1), "a cancelled inventory TNT should come back to the inventory");
+		server.runOnServer(s -> player(s).getInventory().clearOrCountMatchingItems(st -> st.is(Items.TNT), -1, player(s).inventoryMenu.getCraftSlots()));
+		clearArena();
+	}
+
+	/** A still zombie with {@code maxHealth} (full) and {@code armor}; its id. */
+	private int spawnTestZombie(Vec3 pos, float maxHealth, double armor) {
+		return server.computeOnServer(s -> {
+			ServerLevel level = player(s).level();
+			Zombie zombie = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
+			zombie.snapTo(pos.x, pos.y, pos.z, 180f, 0f);
+			zombie.setNoAi(true);
+			zombie.setPersistenceRequired();
+			zombie.getAttribute(Attributes.MAX_HEALTH).setBaseValue(maxHealth);
+			zombie.getAttribute(Attributes.ARMOR).setBaseValue(armor);
+			zombie.setHealth(maxHealth);
+			level.addFreshEntity(zombie);
+			return zombie.getId();
+		});
+	}
+
+	/** Health lost by the (unarmored, 100 HP) zombie {@code id}; 100 if it's gone. */
+	private float healthLost(int id) {
+		return server.computeOnServer(s -> player(s).level().getEntity(id) instanceof Zombie z && z.isAlive() ? z.getMaxHealth() - z.getHealth() : 100f);
+	}
+
+	/**
+	 * A thrown TNT hit {@code targetId} with one Charge round's blast: the full centre damage on the target
+	 * (the blast is at its body centre) and the Charge falloff on {@code bystanderId}, 2 blocks to the side.
+	 */
+	private void checkTntBlast(int targetId, int bystanderId, String what) {
+		float[] expected = server.computeOnServer(s -> {
+			ServerPlayer p = player(s);
+			float centre = ChargeRoundEntity.blastCenterDamage(p);
+			float radius = ChargeRoundEntity.singleRoundBlastRadius(p);
+			check(Math.abs(centre - PowerConfig.CHARGE_BLAST_DAMAGE * SkillTree.weaponDamageMultiplier(p, WeaponForm.CHARGE)) < 1.0E-4f,
+					"TNT centre damage should be one Charge round's, " + centre);
+			check(Math.abs(radius - PowerConfig.CHARGE_BLAST_RADIUS[0] * SkillTree.chargeBlastRadiusMultiplier(p)) < 1.0E-4f,
+					"TNT blast radius should be one Charge round's, " + radius);
+			Entity t = p.level().getEntity(targetId), b = p.level().getEntity(bystanderId);
+			if (t == null || b == null) return new float[] {centre, -1f};
+			double d = t.getBoundingBox().getCenter().distanceTo(b.getBoundingBox().getCenter());
+			return new float[] {centre, (float) (centre * (1.0 - 0.75 * Math.min(1.0, d / radius)))};
+		});
+		float onTarget = healthLost(targetId), onBystander = healthLost(bystanderId);
+		check(Math.abs(onTarget - expected[0]) < 0.05f, what + ": the target should take one Charge round's centre damage "
+				+ expected[0] + ", took " + onTarget);
+		check(expected[1] > 0f && Math.abs(onBystander - expected[1]) < 0.3f, what + ": a zombie 2 blocks off should take the Charge falloff "
+				+ expected[1] + ", took " + onBystander);
+	}
+
+	private void checkFloorIntact(String what) {
+		check(server.computeOnServer(s -> {
+			for (int x = -4; x <= 4; x++) {
+				for (int z = -14; z <= 0; z++) {
+					if (!player(s).level().getBlockState(base.offset(x, -1, z)).is(Blocks.STONE)) return false;
+				}
+			}
+			return true;
+		}), what + " must not break the floor");
+	}
+
+	private int launchObjectCount() {
+		return server.computeOnServer(s -> player(s).level().getEntities(ModEntities.LAUNCHED_BLOCK, e -> true).size());
+	}
+
+	private int itemCount(net.minecraft.world.item.Item item) {
+		return server.computeOnServer(s -> player(s).level().getEntitiesOfClass(ItemEntity.class,
+				player(s).getBoundingBox().inflate(32), e -> e.getItem().is(item)).size());
 	}
 
 	// ---- Stasis Field: a 10-block sphere --------------------------------------------
@@ -3309,26 +3543,29 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		return Math.abs(SkillTree.slamAimRange(player(s)) - reach) < 1.0E-9 && Math.abs(SkillTree.slamRadius(player(s)) - radius) < 1.0E-9;
 	}
 
-	/** Defensive Mastery's mastery: +5% Ground Slam reach and radius a point, up to 20 (96 blocks, radius 8). */
+	/** Defensive Mastery's mastery: +2% Ground Slam reach and radius a point, up to 50 (96 blocks, radius 8). */
 	private void testSlamMastery(ClientGameTestContext ctx) {
-		check(SkillTree.masteryCap(SkillNode.DEFENSIVE_MASTERY) == 20, "Defensive Mastery should take 20 mastery points");
-		check(SkillTree.TOTAL_MASTERY == 720, "the mastery total should be 720, is " + SkillTree.TOTAL_MASTERY);
+		check(SkillTree.masteryCap(SkillNode.DEFENSIVE_MASTERY) == 50, "Defensive Mastery should take 50 mastery points");
+		check(SkillTree.TOTAL_MASTERY == 750, "the mastery total should be 750, is " + SkillTree.TOTAL_MASTERY);
 		server.runCommand("jessemod skills max @a");
 		server.runCommand("jessemod skills mastery set @a defensive_mastery 0");
 		ctx.waitTicks(3);
 		check(server.computeOnServer(s -> slamNumbers(s, 48, 4)), "no mastery: base reach and radius");
-		server.runCommand("jessemod skills mastery set @a defensive_mastery 10");
+		server.runCommand("jessemod skills mastery set @a defensive_mastery 1");
 		ctx.waitTicks(3);
-		check(server.computeOnServer(s -> slamNumbers(s, 72, 6)), "10 points: 72 blocks, radius 6");
+		check(server.computeOnServer(s -> slamNumbers(s, 48.96, 4.08)), "1 point: +2%, 48.96 blocks, radius 4.08");
 		server.runCommand("jessemod skills mastery set @a defensive_mastery 25");
 		ctx.waitTicks(3);
-		check(server.computeOnServer(s -> SkillTree.data(player(s)).mastery(SkillNode.DEFENSIVE_MASTERY)) == 20, "mastery should stop at 20 points");
-		check(server.computeOnServer(s -> slamNumbers(s, 96, 8)), "20 points: 96 blocks, radius 8");
+		check(server.computeOnServer(s -> slamNumbers(s, 72, 6)), "25 points: 72 blocks, radius 6");
+		server.runCommand("jessemod skills mastery set @a defensive_mastery 60");
+		ctx.waitTicks(3);
+		check(server.computeOnServer(s -> SkillTree.data(player(s)).mastery(SkillNode.DEFENSIVE_MASTERY)) == 50, "mastery should stop at 50 points");
+		check(server.computeOnServer(s -> slamNumbers(s, 96, 8)), "50 points: 96 blocks, radius 8");
 		check(ctx.computeOnClient(mc -> Math.abs(SkillTree.slamAimRange(mc.player) - 96) < 1.0E-9 && Math.abs(SkillTree.slamRadius(mc.player) - 8) < 1.0E-9),
 				"the client (ring and dive plan) should see the same reach and radius");
 
 		// The radius: a zombie 6.5 blocks from a straight-down slam is out of reach at 4, hit at 8.
-		for (int points : new int[] {0, 20}) {
+		for (int points : new int[] {0, 50}) {
 			server.runCommand("jessemod skills mastery set @a defensive_mastery " + points);
 			clearArena();
 			refill();
@@ -3339,13 +3576,13 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 			Vec3 zombieAt = new Vec3(over.x + 6.5, base.getY(), over.z);
 			spawnZombie(zombieAt);
 			ctx.waitTicks(5);
-			if (points == 20) ctx.takeScreenshot("jessemod_slam_mastery_ring"); // radius-8 ring under the player
+			if (points == 50) ctx.takeScreenshot("jessemod_slam_mastery_ring"); // radius-8 ring under the player
 			ctx.getInput().pressKey(ModKeyMappings.GROUND_SLAM);
 			ctx.waitFor(mc -> mc.player.onGround(), 60);
 			ctx.waitTicks(5);
 			float hp = server.computeOnServer(s -> zombiesNear(s, zombieAt, 2.0).stream().map(Zombie::getHealth).findFirst().orElse(0f));
 			if (points == 0) check(hp >= 20f, "without mastery a zombie 6.5 blocks off is outside the slam, health " + hp);
-			else check(hp < 20f, "with 20 mastery points (radius 8) a zombie 6.5 blocks off should be hit, health " + hp);
+			else check(hp < 20f, "with 50 mastery points (radius 8) a zombie 6.5 blocks off should be hit, health " + hp);
 		}
 
 		// The reach: aimed at ground 70 blocks out, the plan stops short without mastery and gets there with it.
@@ -3363,11 +3600,11 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		Vec3 shortPlan = ctx.computeOnClient(mc -> ClientLevitation.planSlam(mc.player).landing());
 		check(shortPlan != null && shortPlan.z > base.getZ() + 40 && shortPlan.z < base.getZ() + 50,
 				"without mastery a slam aimed 70 blocks out should stop at the 48-block reach, plan " + shortPlan);
-		server.runCommand("jessemod skills mastery set @a defensive_mastery 20");
+		server.runCommand("jessemod skills mastery set @a defensive_mastery 50");
 		ctx.waitTicks(3);
 		Vec3 longPlan = ctx.computeOnClient(mc -> ClientLevitation.planSlam(mc.player).landing());
 		check(longPlan != null && Math.abs(longPlan.z - far.z) < 1.0 && Math.abs(longPlan.y - far.y) < 0.01,
-				"with 20 mastery points a slam aimed 70 blocks out should land there, plan " + longPlan);
+				"with 50 mastery points a slam aimed 70 blocks out should land there, plan " + longPlan);
 		server.runOnServer(s -> PowerManager.get(player(s)).lastSlamAt = null);
 		ctx.getInput().pressKey(ModKeyMappings.GROUND_SLAM);
 		ctx.waitFor(mc -> mc.player.onGround(), 100);

@@ -25,9 +25,12 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.joml.Matrix3x2fStack;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -376,7 +379,7 @@ public class SkillTreeScreen extends Screen {
 			Component mastery = Component.translatable("screen.jessemod.skill_tree.mastery_points",
 					Component.literal(Integer.toString(data.masteryPoints())).withStyle(data.masteryPoints() > 0 ? ChatFormatting.GREEN : ChatFormatting.GRAY),
 					data.masterySpent(), SkillTree.TOTAL_MASTERY,
-					SkillTree.MASTERY_KILLS_PER_POINT - data.masteryKills());
+					SkillTree.formatKills(SkillTree.MASTERY_KILLS_PER_POINT * 10 - data.masteryKillTenths()));
 			g.centeredText(font, mastery, width / 2, 29, SkillTree.masteryOpen(player) ? COLOR_MASTERY : COLOR_SUBTEXT);
 		}
 		if (player.isCreative()) {
@@ -573,7 +576,7 @@ public class SkillTreeScreen extends Screen {
 					: node == SkillNode.SHIELD ? "screen.jessemod.skill_tree.mastery_click_durability"
 					: node == SkillNode.EVADE ? "screen.jessemod.skill_tree.mastery_click_block"
 					: node == SkillNode.DEFENSIVE_MASTERY ? "screen.jessemod.skill_tree.mastery_click_slam"
-					: "screen.jessemod.skill_tree.mastery_click").withColor(COLOR_MASTERY & 0xFFFFFF));
+					: "screen.jessemod.skill_tree.mastery_click", Math.round(SkillTree.SLAM_MASTERY_STEP * 100)).withColor(COLOR_MASTERY & 0xFFFFFF));
 			if (bulk && data.masteryToSpend(node) > 1) {
 				lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_fill", data.masteryToSpend(node)).withStyle(ChatFormatting.GREEN));
 			}
@@ -613,7 +616,7 @@ public class SkillTreeScreen extends Screen {
 			case SHIELD -> desc(node, number(SkillTree.SHIELD_DURABILITY[SkillTree.SHIELD_DURABILITY.length - 1] + mastery));
 			case DEFENSIVE_MASTERY -> {
 				double scale = 1.0 + mastery * SkillTree.SLAM_MASTERY_STEP;
-				yield List.of(line(node, 3, number(PowerConfig.SLAM_AIM_RANGE * scale), number(PowerConfig.SLAM_RADIUS * scale)));
+				yield List.of(line(node, 3, preciseNumber(PowerConfig.SLAM_AIM_RANGE * scale), preciseNumber(PowerConfig.SLAM_RADIUS * scale)));
 			}
 			case WEAPON_AMMO -> desc(node, pct(mastered(SkillTree.MAX_AMMO_BONUS, mastery)));
 			case WEAPON_DAMAGE -> desc(node, pct(mastered(SkillTree.WEAPON_DAMAGE_BONUS, mastery)));
@@ -681,7 +684,12 @@ public class SkillTreeScreen extends Screen {
 	}
 
 	private static String number(double value) {
-		return value == Math.rint(value) ? Long.toString(Math.round(value)) : String.format("%.1f", value);
+		return value == Math.rint(value) ? Long.toString(Math.round(value)) : String.format(Locale.ROOT, "%.1f", value);
+	}
+
+	/** Up to two decimals, trailing zeros dropped (48.96, 4.08, 49.92, 96): for the 2% Ground Slam mastery steps. */
+	private static String preciseNumber(double value) {
+		return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
 	}
 
 	private static int mix(int a, int b, float t) {

@@ -63,6 +63,8 @@ import java.util.List;
  *   <li>Launch key while holding: throw everything. Objects are dealt out to the
  *       aimed-at targets in turn: one target takes all, three targets one each.</li>
  *   <li>Cancel key: blocks fly home and are placed back; bodies dissolve.</li>
+ *   <li>TNT (caught lit, or a TNT block from the world or the inventory) explodes where a throw ends,
+ *       with one Charge round's blast and no block damage; cancelled, it's put back unlit.</li>
  * </ul>
  */
 public final class LaunchAbility {
@@ -386,8 +388,8 @@ public final class LaunchAbility {
 			Vec3 dir;
 			if (target != null) {
 				dir = target.getBoundingBox().getCenter().subtract(object.center());
-			} else if (object.isProjectile() || object.isTnt()) {
-				// No glowing target: arrows (and lit TNT) fly in a straight line to exactly where the crosshair is
+			} else if (object.isProjectile() || object.explodesOnImpact()) {
+				// No glowing target: arrows (and TNT, lit or not) fly in a straight line to exactly where the crosshair is
 				// (they're held off to the side, so the plain view direction would miss it).
 				if (crosshair == null) crosshair = crosshairPoint(player);
 				dir = crosshair.subtract(object.center());
@@ -453,7 +455,7 @@ public final class LaunchAbility {
 	 * right now. Called when the player logs out, the server stops, or they change level:
 	 * Launch objects are never saved, so an inventory block waiting to tick home would be lost.
 	 * A thrown trident still in flight is settled too (into the inventory); other thrown objects
-	 * carry on (lit TNT still explodes where it lands, never on settling).
+	 * carry on (thrown TNT still explodes where it lands; held TNT is put back, never exploded).
 	 */
 	public static void settleAll(ServerPlayer player, ServerLevel level) {
 		for (LaunchedBlockEntity object : level.getEntities(ModEntities.LAUNCHED_BLOCK,

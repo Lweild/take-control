@@ -187,7 +187,8 @@ public final class SkillManager {
 
 	/**
 	 * A hostile mob killed by a player (not one of their own seized mobs): Core mastery restores a
-	 * shank of food (and some saturation), and with mastery open it counts toward a mastery point.
+	 * shank of food (and some saturation), and with mastery open it counts toward a mastery point:
+	 * one kill per 10 hearts of the victim's max health, at least one ({@link SkillTree#masteryKillTenths}).
 	 */
 	public static void onDeath(LivingEntity entity, DamageSource source) {
 		if (!(entity instanceof Enemy) || !(source.getEntity() instanceof ServerPlayer player)) return;
@@ -197,11 +198,12 @@ public final class SkillManager {
 		}
 		SkillData data = SkillTree.data(player);
 		if (!SkillTree.masteryOpen(player) || data.masteryPointsFull()) return;
-		SkillData next = data.addMasteryKill();
+		SkillData next = data.addMasteryKills(SkillTree.masteryKillTenths(entity));
 		player.setAttached(ModAttachments.SKILLS, next); // only the counter or the unspent points change: no need for set()
-		if (next.masteryPoints() > data.masteryPoints()) {
+		int earned = next.masteryPoints() - data.masteryPoints();
+		if (earned > 0) {
 			player.sendOverlayMessage(Component.translatable("message.jessemod.mastery_point_earned",
-					SkillTree.MASTERY_KILLS_PER_POINT).withStyle(ChatFormatting.GOLD));
+					earned).withStyle(ChatFormatting.GOLD));
 			player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
 					SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.7f, 1.2f);
 		}

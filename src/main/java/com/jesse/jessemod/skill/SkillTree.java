@@ -3,6 +3,7 @@ package com.jesse.jessemod.skill;
 import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.power.WeaponForm;
 import com.jesse.jessemod.registry.ModAttachments;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 
 /**
@@ -43,8 +44,8 @@ public final class SkillTree {
 	 * ({@link PowerConfig#SLAM_AIM_RANGE}) and of the base blast radius ({@link PowerConfig#SLAM_RADIUS}),
 	 * up to {@link #SLAM_MASTERY_CAP} points (+100%: 48 -> 96 blocks, 4 -> 8 blocks with the defaults).
 	 */
-	public static final double SLAM_MASTERY_STEP = 0.05;
-	public static final int SLAM_MASTERY_CAP = 20;
+	public static final double SLAM_MASTERY_STEP = 0.02;
+	public static final int SLAM_MASTERY_CAP = 50;
 
 	// ---- Weapon -----------------------------------------------------------------
 	/** Weapon forms level: 1 = Shatter, 2 = Spin, 3 = Pierce and Charge. */
@@ -82,16 +83,34 @@ public final class SkillTree {
 	 * Opens once the whole tree is maxed. A mastery point raises one skill's level 3 bonus by one
 	 * percentage point (every bonus of that skill at once), or by one heart / one durability for
 	 * Vitality and Shield, up to twice the level 3 value. A bonus only counts while its skill is maxed.
-	 * Defensive Mastery (one level, no bonus of its own) takes 5% Ground Slam reach and radius a point.
+	 * Defensive Mastery (one level, no bonus of its own) takes 2% Ground Slam reach and radius a point (50 points).
 	 */
 	/** One mastery point costs this many XP points (not levels). */
 	public static final int MASTERY_XP_PER_POINT = 200;
-	/** ...or this many hostile mobs killed while mastery is open. */
+	/**
+	 * ...or this many hostile mob kills while mastery is open. A kill counts one per
+	 * {@link #MASTERY_KILL_HEALTH} max health of the victim, never less than one (zombie 1, 28 HP 1.4, Wither 15).
+	 */
 	public static final int MASTERY_KILLS_PER_POINT = 30;
+	/** Max health (20 = 10 hearts) worth one kill toward a mastery point. */
+	public static final float MASTERY_KILL_HEALTH = 20f;
 	/** What one mastery point adds to a percentage bonus. */
 	public static final float MASTERY_STEP = 0.01f;
 	/** Stasis Field stops here instead of at twice its level 3 value: 100% would freeze projectiles in the air. */
 	public static final float PROJECTILE_SLOW_MAX = 0.95f;
+
+	/**
+	 * What killing {@code victim} adds toward a mastery point, in tenths of a kill: its max health
+	 * (attribute changes count) over {@link #MASTERY_KILL_HEALTH}, never less than one kill.
+	 */
+	public static int masteryKillTenths(LivingEntity victim) {
+		return Math.max(10, Math.round(victim.getMaxHealth() * 10f / MASTERY_KILL_HEALTH));
+	}
+
+	/** Kills from tenths for display: "3" when whole, "1.4" otherwise. */
+	public static String formatKills(int tenths) {
+		return tenths % 10 == 0 ? Integer.toString(tenths / 10) : tenths / 10 + "." + tenths % 10;
+	}
 
 	/** Most mastery points {@code node} takes (0 = no mastery). Every value fits in a byte. */
 	public static int masteryCap(SkillNode node) {
@@ -106,7 +125,7 @@ public final class SkillTree {
 			case EVADE_MASTERY -> Math.max(percentCap(EVADE_COST_DISCOUNT), percentCap(EVADE_AMMO_BACK));
 			case PROJECTILE_SLOW -> Math.round((PROJECTILE_SLOW_MAX - lastOf(PROJECTILE_SLOW)) / MASTERY_STEP);
 			case SHIELD -> Math.round(lastOf(SHIELD_DURABILITY)); // +1 durability a point
-			case DEFENSIVE_MASTERY -> SLAM_MASTERY_CAP; // +5% Ground Slam reach and radius a point
+			case DEFENSIVE_MASTERY -> SLAM_MASTERY_CAP; // +2% Ground Slam reach and radius a point
 			case WEAPON_AMMO -> percentCap(MAX_AMMO_BONUS);
 			case WEAPON_DAMAGE -> percentCap(WEAPON_DAMAGE_BONUS);
 			case WEAPON_COOLING -> percentCap(AMMO_REGEN_BONUS);
