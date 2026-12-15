@@ -25,6 +25,7 @@ import net.minecraft.world.entity.monster.ElderGuardian;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.AABB;
 
 import java.util.Collections;
 import java.util.Set;
@@ -42,7 +43,7 @@ import java.util.WeakHashMap;
 public final class SeizeAbility {
 	private SeizeAbility() {}
 
-	/** Seized mobs currently loaded, for the ambient particle effect. */
+	/** Seized mobs currently loaded (dying ones too, until removed): for the ambient particles, the ally count and dismissing. */
 	private static final Set<Mob> LOADED_SEIZED = Collections.newSetFromMap(new WeakHashMap<>());
 
 	private static final DustParticleOptions SEIZED_DUST = new DustParticleOptions(0x5FA8FF, 1.0f);
@@ -106,8 +107,7 @@ public final class SeizeAbility {
 			player.sendOverlayMessage(Component.translatable("message.jessemod.seize_resists").withStyle(ChatFormatting.RED));
 			return;
 		}
-		int allies = level.getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(96), m -> isAllyOf(m, player)).size();
-		if (allies >= PowerConfig.SEIZE_MAX_ALLIES) {
+		if (countAllies(player, player.getBoundingBox().inflate(96)) >= PowerConfig.SEIZE_MAX_ALLIES) {
 			player.sendOverlayMessage(Component.translatable("message.jessemod.seize_limit", PowerConfig.SEIZE_MAX_ALLIES).withStyle(ChatFormatting.RED));
 			return;
 		}
@@ -125,6 +125,20 @@ public final class SeizeAbility {
 				40, 0.4, mob.getBbHeight() * 0.4, 0.4, 0.05);
 		level.playSound(null, mob.getX(), mob.getY(), mob.getZ(), SoundEvents.ZOMBIE_VILLAGER_CURE, SoundSource.PLAYERS, 0.6f, 1.6f);
 		player.sendOverlayMessage(Component.translatable("message.jessemod.seized", mob.getDisplayName()).withStyle(ChatFormatting.AQUA));
+	}
+
+	/**
+	 * {@code player}'s seized mobs in their level whose box touches {@code area}, dying ones included
+	 * (what an entity search of the area finds), counted from the loaded set instead of searching.
+	 */
+	private static int countAllies(ServerPlayer player, AABB area) {
+		int count = 0;
+		for (Mob mob : LOADED_SEIZED) {
+			if (!mob.isRemoved() && mob.level() == player.level() && mob.getBoundingBox().intersects(area) && isAllyOf(mob, player)) {
+				count++;
+			}
+		}
+		return count;
 	}
 
 	/** Replace the mob's targeting with "fight for the owner" goals. */
@@ -154,7 +168,7 @@ public final class SeizeAbility {
 	public static int dismissAllies(ServerPlayer player) {
 		int count = 0;
 		for (Mob mob : LOADED_SEIZED.toArray(new Mob[0])) {
-			if (mob.isRemoved() || !isAllyOf(mob, player) || !(mob.level() instanceof ServerLevel level)) continue;
+			if (mob.isRemoved() || !mob.isAlive() || !isAllyOf(mob, player) || !(mob.level() instanceof ServerLevel level)) continue;
 			level.sendParticles(ParticleTypes.REVERSE_PORTAL, mob.getX(), mob.getY() + mob.getBbHeight() * 0.5, mob.getZ(),
 					30, 0.4, mob.getBbHeight() * 0.4, 0.4, 0.05);
 			mob.discard();
@@ -177,10 +191,12 @@ public final class SeizeAbility {
 		boolean decay = level.getGameTime() % 20 == 0;
 		if (!motes && !decay) return;
 		for (Mob mob : LOADED_SEIZED.toArray(new Mob[0])) {
-			if (mob.isRemoved() || !mob.isAlive()) {
+			if (mob.isRemoved()) {
 				LOADED_SEIZED.remove(mob);
 				continue;
 			}
+			// A dying mob stays listed until it's removed (the ally count includes it), but has no motes or decay.
+			if (!mob.isAlive()) continue;
 			if (mob.level() != level) continue;
 			if (motes) {
 				level.sendParticles(SEIZED_DUST, mob.getX(), mob.getY() + mob.getBbHeight() * 0.6, mob.getZ(),
