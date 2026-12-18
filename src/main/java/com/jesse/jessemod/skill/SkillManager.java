@@ -11,6 +11,7 @@ import com.jesse.jessemod.registry.ModAttachments;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetExperiencePacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -87,7 +88,7 @@ public final class SkillManager {
 					SkillTree.XP_PER_POINT, have).withStyle(ChatFormatting.RED));
 			return;
 		}
-		player.giveExperiencePoints(-SkillTree.XP_PER_POINT); // points, not levels: drops whole levels only as the bar runs out
+		spendXp(player, SkillTree.XP_PER_POINT);
 		set(player, data.withPoints(data.points() + 1));
 		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
 				SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.8f, 0.7f);
@@ -135,10 +136,19 @@ public final class SkillManager {
 					SkillTree.MASTERY_XP_PER_POINT, have).withStyle(ChatFormatting.RED));
 			return;
 		}
-		player.giveExperiencePoints(-SkillTree.MASTERY_XP_PER_POINT);
+		spendXp(player, SkillTree.MASTERY_XP_PER_POINT);
 		set(player, data.withMasteryPoints(data.masteryPoints() + 1));
 		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
 				SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.8f, 0.9f);
+	}
+
+	private static void spendXp(ServerPlayer player, int cost) {
+		player.giveExperiencePoints(-cost);
+		// The integrated server handles purchases while paused but skips the player tick that sends XP.
+		if (player.level().getServer().isPaused()) {
+			player.connection.send(new ClientboundSetExperiencePacket(
+					player.experienceProgress, player.totalExperience, player.experienceLevel));
+		}
 	}
 
 	/**

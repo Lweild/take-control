@@ -95,7 +95,7 @@ public final class LaunchAbility {
 		if (!Unlocks.has(player, Unlock.LAUNCH_BODIES)) return false;
 		if (!(entity instanceof Mob mob) || !mob.isAlive() || mob instanceof WitherBoss || mob instanceof EnderDragon) return false;
 		if (SeizeAbility.isAllyOf(mob, player) || !Hitscan.canHit(player, mob)) return false;
-		return mob.getHealth() <= mob.getMaxHealth() * PowerConfig.LAUNCH_MOB_HEALTH_FRACTION;
+		return mob.getHealth() <= mob.getMaxHealth() * SkillTree.launchPickupHealthFraction(player);
 	}
 
 	// ---- Projectiles (shared by the client highlight and the server check) -----------
@@ -382,6 +382,7 @@ public final class LaunchAbility {
 		targets.sort(leftToRight);
 
 		Vec3 crosshair = null; // worked out once, only if a projectile needs it
+		float doubleHitChance = SkillTree.launchDoubleHitChance(player);
 		for (int i = 0; i < held.size(); i++) {
 			LaunchedBlockEntity object = held.get(i);
 			Entity target = targets.isEmpty() ? null : targets.get(i * targets.size() / held.size());
@@ -396,7 +397,8 @@ public final class LaunchAbility {
 			} else {
 				dir = player.getViewVector(1f);
 			}
-			object.launch(target, dir);
+			boolean doubleHit = doubleHitChance > 0f && player.getRandom().nextFloat() < doubleHitChance;
+			object.launch(target, dir, doubleHit);
 		}
 		state.heldIds.clear();
 		player.level().playSound(null, player.getX(), player.getY(), player.getZ(),

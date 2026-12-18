@@ -45,9 +45,9 @@ import java.util.Map;
  * Aiming (right-click, i.e. "using" the item) tightens the spread.
  * <p>
  * Weapon skills change the numbers (damage, ammo, overheating) and, with the ultimate, some
- * behaviour: Grip refunds a shot that hits, Shatter fires more pellets, Spin fires 2.25x as
- * fast and 1.2x as hard for a quarter of the ammo, Pierce fires on click (once a second), and Charge rounds load,
- * fly and blast bigger (see {@link SkillTree}).
+ * behaviour: Grip refunds hits and can ricochet, Shatter fires extra pellets, Spin fires more
+ * shots at reduced cost, Pierce fires on click, and Charge rounds have bigger blasts
+ * (see {@link SkillTree}).
  */
 public final class WeaponFiring {
 	private WeaponFiring() {}
@@ -116,15 +116,23 @@ public final class WeaponFiring {
 		if (state.fireCooldown > 0) return;
 		float cost = SkillTree.ammoCost(player, form);
 		boolean wasOverheated = state.overheated;
-		if (PowerManager.trySpendAmmo(player, state, cost)) {
-			boolean hit = fireHitscan(level, player, form);
-			if (hit && form == WeaponForm.GRIP && SkillTree.hasUltimate(player) && !player.isCreative()) {
-				// Grip's ultimate: a shot that hits costs nothing.
-				PowerManager.refundAmmo(player, state, cost);
-				if (!wasOverheated) state.overheated = false; // this shot emptied it, but it came right back
-			}
+		if (!PowerManager.trySpendAmmo(player, state, cost)) {
+			state.fireCooldown = SkillTree.fireCooldown(player, form);
+			return;
 		}
-		state.fireCooldown = SkillTree.fireCooldown(player, form);
+		boolean hit = fireHitscan(level, player, form);
+		if (hit && form == WeaponForm.GRIP && SkillTree.hasUltimate(player) && !player.isCreative()) {
+			// Grip's ultimate: a shot that hits costs nothing.
+			PowerManager.refundAmmo(player, state, cost);
+			if (!wasOverheated) state.overheated = false; // this shot emptied it, but it came right back
+		}
+		if (form == WeaponForm.SHATTER) {
+			double next = SkillTree.shatterFireInterval(player) + state.shatterCooldownRemainder;
+			state.fireCooldown = (int) Math.round(next);
+			state.shatterCooldownRemainder = next - state.fireCooldown;
+		} else {
+			state.fireCooldown = SkillTree.fireCooldown(player, form);
+		}
 	}
 
 	private static void tryFireAuto(ServerLevel level, ServerPlayer player, PowerState state, WeaponForm form) {
@@ -142,8 +150,11 @@ public final class WeaponFiring {
 	private static void chargeFeedback(ServerPlayer player, WeaponForm form, int ticks) {
 		if (form == WeaponForm.PIERCE && ticks == form.cooldown) {
 			playAt(player, SoundEvents.BEACON_POWER_SELECT, 0.6f, 1.9f);
-		} else if (form == WeaponForm.CHARGE && ServiceWeaponItem.isChargeRoundThreshold(ticks)) {
-			playAt(player, SoundEvents.RESPAWN_ANCHOR_CHARGE, 0.4f, 1.2f + 0.25f * ServiceWeaponItem.chargeRounds(ticks));
+		} else if (form == WeaponForm.CHARGE) {
+			int rounds = ServiceWeaponItem.chargeRounds(player, ticks);
+			if (rounds > 0 && ServiceWeaponItem.chargeRoundTicks(player, rounds) == ticks) {
+				playAt(player, SoundEvents.RESPAWN_ANCHOR_CHARGE, 0.4f, 1.2f + 0.25f * rounds);
+			}
 		}
 	}
 
@@ -161,7 +172,8 @@ public final class WeaponFiring {
 			}
 		} else if (form == WeaponForm.CHARGE) {
 			int fired = 0;
-			for (int i = 0; i < ServiceWeaponItem.chargeRounds(effective); i++) {
+			int rounds = ServiceWeaponItem.chargeRounds(player, effective);
+			for (int i = 0; i < rounds; i++) {
 				if (!PowerManager.trySpendAmmo(player, state, cost)) break;
 				fired++;
 			}
@@ -185,22 +197,29 @@ public final class WeaponFiring {
 		Vec3 muzzle = Hitscan.muzzle(player);
 		boolean pierce = form == WeaponForm.PIERCE;
 		double spread = SkillTree.spread(player, form) * (isAiming(player) ? PowerConfig.AIM_SPREAD_MULTIPLIER : 1.0);
-		float baseDamage = form.damage * SkillTree.weaponDamageMultiplier(player, form);
+		int masteryRank = SkillTree.weaponMasteryRank(player);
+		float damageMultiplier = SkillTree.weaponDamageMultiplier(player, form);
+		float directHitMultiplier = damageMultiplier;
+		if (form == WeaponForm.GRIP) directHitMultiplier += SkillTree.gripInitialHitDamageBonus(masteryRank);
 
 		// Sum pellet damage per entity so a Shatter blast lands as one big hit. Headshots count per
 		// pellet: only the pellets that hit the head get the bonus.
 		Map<Entity, Float> damage = new HashMap<>();
 		Map<Entity, Vec3> headshots = new HashMap<>();
+		Hitscan.EntityHit gripHit = null;
 		int pellets = SkillTree.pellets(player, form);
 		List<Vec3> ends = new ArrayList<>(pellets);
 		for (int i = 0; i < pellets; i++) {
 			Vec3 dir = Hitscan.spread(look, spread, player.getRandom());
-			// Pierce: passes through up to 8 entities and 3 blocks of cover, with no damage falloff.
+			// Pierce: passes through up to 8 entities and 3 blocks of cover.
 			Hitscan.Result result = Hitscan.trace(level, player, eye, dir, form.range, pierce ? 8 : 1, pierce ? 3 : 0);
 			for (Hitscan.EntityHit hit : result.hits()) {
-				float head = hit.headshot() ? PowerConfig.HEADSHOT_MULTIPLIER : 1f;
-				damage.merge(hit.entity(), baseDamage * falloff(form, hit.distance()) * head, Float::sum);
+				float hitMultiplier = directHitMultiplier;
+				if (hit.headshot()) hitMultiplier += SkillTree.headshotDamageBonus(form, masteryRank);
+				float rangeMultiplier = rangeDamageMultiplier(form, masteryRank, hit.distance());
+				damage.merge(hit.entity(), form.damage * hitMultiplier * rangeMultiplier, Float::sum);
 				if (hit.headshot()) headshots.putIfAbsent(hit.entity(), hit.point());
+				if (form == WeaponForm.GRIP && hit.entity() instanceof LivingEntity) gripHit = hit;
 			}
 			ends.add(result.end());
 		}
@@ -216,6 +235,7 @@ public final class WeaponFiring {
 		};
 		damage.forEach((target, amount) -> Hitscan.damage(level, player, target, amount, look, knockback));
 		if (!headshots.isEmpty()) headshotFeedback(level, player, headshots.values());
+		if (gripHit != null) ricochetGrip(level, player, gripHit, form.damage * damageMultiplier, knockback);
 
 		switch (form) {
 			case GRIP -> playAt(player, SoundEvents.CROSSBOW_SHOOT, 0.8f, 1.6f + player.getRandom().nextFloat() * 0.15f);
@@ -228,6 +248,22 @@ public final class WeaponFiring {
 			default -> {}
 		}
 		return !damage.isEmpty();
+	}
+
+	private static void ricochetGrip(ServerLevel level, ServerPlayer player, Hitscan.EntityHit hit, float damage, double knockback) {
+		Entity previous = hit.entity();
+		Vec3 from = hit.point();
+		float chance = SkillTree.gripBounceChance(SkillTree.weaponMasteryRank(player));
+		for (; chance > 0f; chance -= 1f) {
+			if (chance < 1f && player.getRandom().nextFloat() >= chance) break;
+			LivingEntity target = Hitscan.nearestRicochetTarget(level, player, previous, from, SkillTree.GRIP_BOUNCE_RANGE);
+			if (target == null) break;
+			Vec3 to = target.getBoundingBox().getCenter();
+			Hitscan.damage(level, player, target, damage, to.subtract(from), knockback);
+			sendShot(level, WeaponForm.GRIP, from, List.of(to));
+			previous = target;
+			from = to;
+		}
 	}
 
 	/**
@@ -287,8 +323,9 @@ public final class WeaponFiring {
 		player.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.PLAY_ARROW_HIT_SOUND, 0f));
 	}
 
-	/** Only Shatter loses damage with distance: full up close, scaling down past a few metres. */
-	private static float falloff(WeaponForm form, double distance) {
+	/** Pierce gains damage at long range and Shatter loses damage past its full damage range. */
+	private static float rangeDamageMultiplier(WeaponForm form, int masteryRank, double distance) {
+		if (form == WeaponForm.PIERCE) return SkillTree.pierceRangeDamageMultiplier(masteryRank, distance);
 		if (form != WeaponForm.SHATTER || distance <= PowerConfig.SHATTER_FULL_DAMAGE_RANGE) return 1f;
 		double t = (distance - PowerConfig.SHATTER_FULL_DAMAGE_RANGE) / (form.range - PowerConfig.SHATTER_FULL_DAMAGE_RANGE);
 		return (float) Math.max(PowerConfig.SHATTER_MIN_FALLOFF, 1.0 - t * (1.0 - PowerConfig.SHATTER_MIN_FALLOFF));

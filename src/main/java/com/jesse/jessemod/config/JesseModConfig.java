@@ -53,7 +53,7 @@ public final class JesseModConfig {
 	public float overheatRegenPerSecond = PowerConfig.OVERHEAT_REGEN_PER_TICK * 20f;
 	public double aimSpreadMultiplier = PowerConfig.AIM_SPREAD_MULTIPLIER;
 	public float aimZoom = PowerConfig.AIM_FOV_MULTIPLIER;
-	/** Damage multiplier for headshots (Grip, Shatter, Spin, Pierce; not Charge). */
+	/** Headshot damage factor whose portion above 1 adds to the other weapon damage bonuses. */
 	public float headshotMultiplier = PowerConfig.HEADSHOT_MULTIPLIER;
 	/** Charge blast radius (blocks) when the shot fired 1, 2 or 3 rounds. */
 	public float chargeBlastRadius1 = PowerConfig.CHARGE_BLAST_RADIUS[0];

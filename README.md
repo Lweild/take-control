@@ -19,7 +19,7 @@ prompts always show your real key.
 | Fire Service Weapon | Left-click | Grip/Shatter: shoot per click (hold to repeat) · Spin: hold to fire · Pierce/Charge: hold to charge, release to fire. Never mines or punches while the weapon is in your main hand |
 | Aim | Right-click (hold) | Zoom in and tighten the spread (60% less); slower movement, no sprint. You can fire while aiming |
 | Switch Weapon Form | `Z` | **Hold** to open the form wheel: move the mouse toward a form (the camera stays still) and release to switch to it; release without pointing to cancel. **Tap** to cycle Grip → Shatter → Spin → Pierce → Charge (Sneak + tap to go backwards). Works with the weapon in either hand; you can't fire while the wheel is open |
-| Launch | `R` | Empty-handed: pick up the **outlined** object (the outline only shows while you hold the Service Weapon, in either hand; Launch works without it too): a nearby **projectile** first (arrow, trident, fireball, lit TNT...; needs the Catch skill), else the body of a mob at ≤25% health (needs Launch Mastery), else a block. While holding: throw everything at the **glowing** mob(s), or straight ahead if none (projectiles fly straight at whatever is under the crosshair, with no drop) |
+| Launch | `R` | Pick up a nearby **projectile** first (arrow, trident, fireball, lit TNT... with Catch), then a weakened mob (up to 25% health when you unlock Launch Mastery, 50% at max), then a block. Holding the Service Weapon in either hand shows the pickup outline. Launch also works without the weapon. Press again to throw everything at the **glowing** mob(s), or straight ahead if none. Projectiles fly to the crosshair with no drop. |
 | Launch from inventory | Sneak + `R` | (Needs Heavy Launch.) Take one block (or, with Catch, one arrow: normal, tipped or spectral) from your **offhand**, or else from the **hotbar**: the nearest one to the right of the Service Weapon, or if there's none, the nearest to its left. Food, tools and other items are never taken, nor anything outside the hotbar. Works while holding objects too |
 | Add to Launch | Right-click (while holding) | Pick up another outlined projectile / weakened mob / block, up to 3 objects (needs Launch Mastery); Sneak + right-click takes one from the inventory instead. (Right-click only does this while you're holding something; otherwise it aims as normal) |
 | Cancel Launch | `V` | World blocks fly back and are placed where they came from (or just above, if that spot is now taken). Inventory blocks fly back into your inventory. Arrows and tridents drop as their item (if they could have been picked up); lit TNT flies back and is placed as **unlit** TNT (never explodes); other projectiles vanish. Bodies vanish: the mob is already dead. Energy is refunded |
@@ -28,7 +28,7 @@ prompts always show your real key.
 | Shield | `H` | Raise a bubble that absorbs **all** damage from every direction (only `/kill` and the void get through) until its durability (25 / 35 / 45 by Shield skill level) runs out. A hit bigger than what's left breaks it, but none of that hit reaches you. Press again to lower it: you get back the share of the 30 energy that the durability left is worth (e.g. half left = 15 back); a broken shield refunds nothing. It's a purely defensive stance: while it's up you **can't use items** (eat, drink, aim or fire the weapon, place blocks, throw things...), **Launch, Seize or melee**, but you can still move, mine, open doors and chests, levitate and evade. Launch objects you were already holding stay up and can be thrown once the shield drops (or put back with Cancel Launch). **Sneak + Shield raises a light shield** instead: same 30 energy, only 20% of the durability (9 at Shield 3), but **none of the restrictions** (fire, use items, Launch, Seize and melee as normal) and **no refund** when you lower it. **Sneak + Shield again** while a light shield is up **refills** it to full for another 30 energy (nothing happens if it's already full); plain Shield lowers it |
 | Levitate | Double-press `Space` | (Needs Defensive Mastery.) In mid-air (or floating at the surface of water or lava, head out), press jump a second time and **keep holding** to rise (up to 10 blocks, 10 blocks/s). Release to hover at that height (up to 10 s); getting hit while hovering knocks you sideways but never up or down. Press jump while hovering to come down early. Afterwards you drift down (6 blocks/s); **press Space while descending** to switch between the slow drift and a normal-speed fall. No fall damage either way. Free; you must land (or touch water or lava) before using it again. Coming down into water or lava ends it there |
 | Ground Slam | `C` | (Needs Defensive Mastery.) While levitating (rising, hovering or descending), dive at what's under the crosshair: an enemy, the ground or water, or the top of a low step (aim at a taller wall or hillside and you land at its foot; aim further than 48 blocks (up to 96 with Defensive Mastery's mastery) and you dive in one straight line to the ground under that far point of your aim; aim at the sky and you go straight down). While levitating, an **orange ring shows where a slam would land** and how far its blast reaches; if terrain is in the way, the dive stops there and drops, and the ring shows that spot. Movement keys do nothing during the dive. Getting caught on vines or ladders ends the dive with no blast; passing through water or lava ends it there (with the blast, and the ring shows it). Landing hits every enemy within 4 blocks (up to 8 with mastery; a sphere: above and below too, but not through floors or walls) for the same damage as one Charge round's blast (24 at the centre, a quarter at the edge; Weapon Damage and Weapon Mastery raise it like they raise Charge), and knocks them away. Costs 20 energy. You **take no damage at all** during the dive and for half a second after it ends (landed or not), so a hit timed to the touchdown does nothing (nor does it wear down a raised shield or spend a parry); only `/kill` and the void get through. Seized allies are spared |
-| Skill Tree | `K` | Spend ability and mastery points, or choose **Edit HUD** to arrange the overlays. `K` or `Esc` closes the tree |
+| Skill Tree | `K` | Pauses a private single-player world while you buy, spend or refund points. LAN and multiplayer worlds keep running. Choose **Edit HUD** to arrange the overlays. `K` or `Esc` closes the tree |
 | Recall Service Weapon | `B` | If your weapon isn't in your inventory (left in a chest, lost, dropped somewhere), a new one appears in your hand (or inventory) in its last form, and the lost one dissolves wherever it is. Does nothing if you already have it |
 
 The Service Weapon's look changes with its form (pistol, shotgun, SMG, rail gun, grenade launcher).
@@ -97,36 +97,41 @@ fully maxed tree.** The tree is saved with the player and kept on death.
 | | 5 | Defensive Mastery | Unlocks Levitate (with Ground Slam) and Parry |
 | Weapon | 1 | Arsenal | Level 1 unlocks Shatter, level 2 Spin, level 3 Pierce and Charge |
 | | 2 | Extended Magazine | +20 / 40 / 60% max ammo |
-| | 3 | Firepower | +25 / 50 / 75% weapon damage: every form, Charge's blast included; headshots multiply on top |
+| | 3 | Firepower | +25 / 50 / 75% weapon damage for every form, including Charge's blast |
 | | 4 | Cooling | +15 / 30 / 45% ammo regen. Level 3 removes overheating: an empty magazine no longer locks the weapon, and you can fire whenever you have the ammo for a full shot |
-| | 5 | Weapon Mastery | **Grip:** a shot that hits gives its ammo back. **Shatter:** +4 pellets (12) and 1.5× the spread. **Spin:** 2.25× the fire rate (22.5 shots/s), 1.2× damage (multiplies Firepower) and a quarter of the ammo per shot. **Pierce:** no charging; fires on click, once per second, +100% damage. **Charge:** 2× the blast radius, +75% damage |
+| | 5 | Weapon Mastery | **Grip:** a shot that hits gives its ammo back. **Shatter:** +4 pellets (12) and 1.5× the spread. **Spin:** 2.25× the fire rate (22.5 shots/s), +20% damage and a quarter of the ammo per shot. **Pierce:** fires on click once per second with +100% damage. **Charge:** 2× the blast radius, +75% damage |
 | Offensive | 1 | Seize | Unlocks Seize on enemies at or below 10 / 20 / 30% health |
 | | 2 | Efficient Launch | Launch costs 10 / 20 / 30% less energy |
 | | 3 | Catch | Launch catches projectiles (arrows, tridents, fireballs, wind charges, shulker bullets...) and lit TNT; thrown back, projectiles hit 15 / 30 / 45% harder. Caught fireballs never explode; caught TNT explodes only when thrown (one Charge round's blast, no block damage) |
 | | 4 | Heavy Launch | +40 / 60 / 80% Launch damage (collateral hits too); level 1 unlocks launching from the inventory |
 | | 5 | Launch Mastery | Hold up to 3 objects, and pick up weakened mobs |
 
-Every bonus is **additive** (Firepower 3 plus Charge's mastery = +150% Charge damage) and applies to
-the base values from the settings. Which projectiles Catch can grab is the
-`data/jessemod/tags/entity_type/launchable_projectiles.json` tag (ender pearls are left out; `minecraft:tnt` is lit TNT).
+Firepower, Weapon Mastery and headshot damage bonuses all add together as percentages of the
+configured base damage. For example, +75% Firepower and +100% Spin damage deal 275% of base damage.
+Pierce's long-range multiplier applies after those bonuses. The
+`data/jessemod/tags/entity_type/launchable_projectiles.json` tag lists what Catch can grab.
+It excludes ender pearls and uses `minecraft:tnt` for lit TNT.
 
 ### Mastery
 
-Once **every skill is maxed** (all 52 points spent; creative counts), mastery opens. **Mastery points**
-come from the Buy button, which now trades **200 XP** for one, or from **30 hostile kills**
-(your own seized mobs don't count; the header shows how many kills are left). Big mobs count for more:
-a kill is worth one per 10 hearts of the mob's max health, never less than one (zombie or spider 1,
-a 14-heart mob 1.4, Wither 15), and one big kill can earn several points at once. Click a skill with a
-mastery point to raise its level 3 bonus by **1%** (Vitality: +1 heart, Shield: +1 durability), up to
-**twice the level 3 value** (Defensive Mastery: +2% Ground Slam reach and blast radius a point, 50 points). A gold bar under each skill shows how far its mastery has gone.
+Once **every skill is maxed** (52 points spent, or creative mode), one mastery point costs
+**100 XP** or **15 hostile kill credits**. A hostile kill gives one credit per 10 hearts of max
+health, with a minimum of one. A zombie or spider gives 1, a 14-heart mob gives 1.4 and a Wither
+gives 15. Your own seized mobs are excluded. Extra credits carry over, including progress saved
+under the previous 30-credit threshold. The header shows how many credits you still need.
 
-| Skill | Level 3 | Mastery max (points) |
+Click a skill to spend a mastery point. Most percentage bonuses increase by one percentage point
+per point spent. The gold bar under each skill shows progress toward its cap. Core Mastery gains
+0.5 percentage points of energy, 0.4 of speed and 0.3 of regen per point, reaching all three caps together.
+Existing saves keep their invested points. A previously maxed Core Mastery starts at 25/50.
+
+| Skill | Before mastery points | Mastery max (points) |
 |---|---|---|
 | Swiftness | +60% speed | +120% (60) |
 | Reservoir | +75% max energy | +150% (75) |
 | Flow | +45% energy regen | +90% (45) |
 | Vitality | +10 hearts | +20 hearts (10) |
-| Core Mastery | +25% energy, +20% speed, +15% regen | +50%, +40%, +30% (25; each bonus stops at its own max) |
+| Core Mastery | +25% energy, +20% speed, +15% regen | +50%, +40%, +30% (50) |
 | Evade | 10-block dash | 20 blocks (10; +1 block a point) |
 | Light Step | 30% cheaper Evade, 10% ammo back | 60%, 20% (30; the ammo back stops at 20%) |
 | Stasis Field | 60% slower projectiles | 95% (35; capped there so projectiles never freeze) |
@@ -135,10 +140,22 @@ mastery point to raise its level 3 bonus by **1%** (Vitality: +1 heart, Shield: 
 | Extended Magazine | +60% max ammo | +120% (60) |
 | Firepower | +75% weapon damage | +150% (75) |
 | Cooling | +45% ammo regen | +90% (45) |
+| Weapon Mastery | All five form upgrades | All five forms at full power (100 shared points, details below) |
 | Seize | ≤30% health | ≤60% (30) |
 | Efficient Launch | 30% cheaper | 60% (30) |
 | Catch | +45% projectile damage | +90% (45) |
 | Heavy Launch | +80% Launch damage | +160% (80) |
+| Launch Mastery | Pick up mobs at ≤25% health, one hit per object | ≤50% health, two hits per object (50) |
+
+**Weapon Mastery** upgrades all five forms together. These values start when you unlock the skill.
+
+| Form | 0 points | 100 points | How it works |
+|---|---|---|---|
+| Grip | +0% initial hit damage, 0% bounce | +50% initial hit damage, 250% bounce | Each 100% guarantees one bounce if a visible enemy is within 10 blocks. At 250%, two bounces are guaranteed and the third has a 50% chance. Bounces can return to the original enemy and use regular body-shot damage. A hit refunds the shot once. |
+| Shatter | +4 pellets, 1 shell/s | +6 pellets, 2 shells/s | 12 pellets at unlock, 13 at 50 points and 14 at 100. Fire rate rises 1% per point. |
+| Spin | +20% damage, ¼ ammo | +100% damage, ⅙ ammo | Keeps its 2.25× fire rate. The ammo fraction applies per bullet. |
+| Pierce | Normal headshot bonus, 1× at long range | +150% damage on headshots, 2× damage at 30+ blocks | At 30 blocks or farther, the multiplier doubles the final damage for both body shots and headshots at full mastery. Distance is measured separately for each enemy hit. |
+| Charge | Normal loading speed, +75% damage | 2× loading speed, +150% damage | The three rounds load at 8/20/32 ticks, falling to 4/10/16 ticks. Damage applies to both the direct hit and the blast. |
 
 A mastery bonus only counts while its skill is maxed. **Right-click** a skill to take one mastery
 point back out of it. **Shift-click** fills that skill with as many unspent mastery points as it
@@ -164,7 +181,7 @@ Operators can also hand points out (op level 2):
 /jessemod skills mastery set <players> <skill> <level>   # clamped to the skill's mastery max
 ```
 
-Spent plus unspent points never go over 52 (mastery: 750). Skill ids: `core_speed`, `core_energy`,
+Spent and unspent points together cap at 52 ability points and 925 mastery points. Skill ids: `core_speed`, `core_energy`,
 `core_energy_regen`, `core_health`, `core_mastery`, `evade`, `evade_mastery`, `projectile_slow`,
 `shield`, `defensive_mastery`, `weapon_forms`, `weapon_ammo`, `weapon_damage`, `weapon_cooling`,
 `weapon_ultimate`, `seize`, `launch_efficiency`, `launch_projectiles`, `launch_power`,
@@ -254,8 +271,8 @@ Launch and Light Step lower their costs.
 | Pierce | 24 | Charge ~1 s. 2 shots per full magazine. One-shots a zombie, passes through enemies and up to 3 blocks of cover, no falloff |
 | Charge | 10 + blast | Each ~0.6 s of charge loads a homing explosive round (max 3). 3 rounds per magazine, so one fully charged shot uses all your ammo. The blast grows with the charge: **3 / 7 / 11-block radius** when you fire 1 / 2 / 3 rounds (every round of a full shot blasts 11 blocks). Blast damage 24 at the centre, down to 6 at the edge, less through cover. A round detonates on the first thing it touches: a solid block, a mob or player, or an object like an armor stand, boat, minecart or another player's Launch object (it flies through your own). It never ricochets, and blasts don't push other rounds. Never breaks blocks or hurts you, your allies or dropped loot |
 
-**Headshots**: Grip, Shatter, Spin and Pierce deal **1.5× damage** when the shot lands at head
-height (from a little below the eyes to the top of the hitbox). Shatter counts it per pellet, so
+**Headshots**: Grip, Shatter, Spin and Pierce add **50% of base damage** by default when the shot
+lands at head height (from a little below the eyes to the top of the hitbox). Shatter counts it per pellet, so
 only the pellets that hit the head get the bonus. You hear a "ding" and see sparks at the head.
 Charge rounds explode, so they never headshot.
 
@@ -295,9 +312,10 @@ crosshair isn't on one, the nearest exposed block near where you look is picked.
 - **Aim:** with a glowing mob, everything homes in on it. With none, projectiles fly in a straight line
   to the point under the crosshair (no gravity, no drop); blocks and bodies go straight ahead.
 
-- **Mobs** (with Launch Mastery): any mob at ≤25% health (except the Wither and Ender Dragon) can be picked up.
-  Picking it up **kills it** (normal loot and XP, credited to you) and you hold its limp body.
-  It behaves like a block from then on; cancelling makes it vanish.
+- **Mobs** (with Launch Mastery) can be picked up at 25% health or less by default. Each mastery point
+  raises that threshold by 0.5 percentage points, reaching 50% at 50 points. The Wither and Ender Dragon are immune.
+  Picking up a mob **kills it**, awards you the normal loot and XP, and lets you throw its body.
+  Cancelling makes the body vanish.
 - **Damage:** ordinary blocks 9 to 15 (harder blocks hit harder), ordinary bodies 12, projectiles 18,
   and **dense** objects 24 with extra knockback. Dense means anything in the `jessemod:dense_launchables`
   tag: obsidian, anvils, iron/gold/netherite blocks, ancient debris... and ravagers,
@@ -306,6 +324,10 @@ crosshair isn't on one, the nearest exposed block near where you look is picked.
 - **Multiple objects** (with Launch Mastery): hold up to 3 (each costs 30 energy). On throw, every aimed-at mob
   glows. One target takes everything; with several targets the objects are paired
   left-to-right on screen (3 targets = one each, 2 targets = 2 + 1), so their paths don't cross.
+- **Double hits** gain 2% chance per Launch Mastery point. Each object rolls independently when thrown.
+  At 25 points, three objects hitting one enemy make three separate 50% rolls. At 50 points, all three
+  hit twice for six full hits. A successful roll also repeats that object's collateral or TNT blast
+  damage, with a single explosion and a single item consumed.
 
 **Seize**: works on goal-driven hostile mobs (zombies, skeletons, spiders...) at ≤10 / 20 / 30% health
 (Seize skill level).

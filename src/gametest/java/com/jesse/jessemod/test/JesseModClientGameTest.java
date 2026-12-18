@@ -21,6 +21,7 @@ import com.jesse.jessemod.entity.LaunchDamage;
 import com.jesse.jessemod.entity.ChargeRoundEntity;
 import com.jesse.jessemod.entity.LaunchedBlockEntity;
 import com.jesse.jessemod.item.ServiceWeaponItem;
+import com.jesse.jessemod.item.WeaponFiring;
 import com.jesse.jessemod.mixin.AbstractArrowAccessor;
 import com.jesse.jessemod.network.ModPayloads;
 import com.jesse.jessemod.power.Hitscan;
@@ -69,6 +70,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
@@ -133,12 +135,15 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		tests.put("buypoints", this::testBuySkillPoints);
 		tests.put("mastery", this::testMastery);
 		tests.put("masterykills", this::testMasteryKills);
+		tests.put("masteryranks", this::testMasteryRanks);
 		tests.put("firing", this::testFiringAndAiming);
 		tests.put("formwheel", this::testFormWheel);
 		tests.put("formdamage", this::testFormDamage);
 		tests.put("chargecontact", this::testChargeContact);
 		tests.put("headshots", this::testHeadshots);
+		tests.put("weaponmastery", this::testWeaponMastery);
 		tests.put("launch", this::testLaunch);
+		tests.put("launchmastery", this::testLaunchMastery);
 		tests.put("tridentcatch", this::testTridentCatch);
 		tests.put("tntcatch", this::testTntCatch);
 		tests.put("seize", this::testSeize);
@@ -161,9 +166,9 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 	/** Shorthands for several tests at once. */
 	private static final Map<String, List<String>> GROUPS = Map.of(
-			"skills", List.of("locks", "skilltree", "buypoints", "mastery", "masterykills"),
-			"weapon", List.of("firing", "formwheel", "formdamage", "chargecontact", "headshots"),
-			"abilities", List.of("launch", "tridentcatch", "tntcatch", "seize", "evade", "evadestep", "shield", "stasisfield",
+			"skills", List.of("locks", "skilltree", "buypoints", "mastery", "masterykills", "masteryranks"),
+			"weapon", List.of("firing", "formwheel", "formdamage", "chargecontact", "headshots", "weaponmastery"),
+			"abilities", List.of("launch", "launchmastery", "tridentcatch", "tntcatch", "seize", "evade", "evadestep", "shield", "stasisfield",
 					"levitate", "levitatewater", "slam", "hoverhit", "slaminvuln", "slammastery", "parrytransfer"));
 
 	/** The tests named by {@code -Ptests=...}, or all of them; unknown names fail before the world loads. */
@@ -527,9 +532,11 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
 		ctx.waitTicks(5);
 		ctx.takeScreenshot("jessemod_skill_tree_buy"); // Buy / Reset / Done along the bottom
+		buySkillPoint(ctx);
+		check(ctx.computeOnClient(mc -> mc.isPaused() && SkillTree.data(mc.player).points() == 1 && SkillTree.totalXp(mc.player) == 0),
+				"the paused tree should refresh after an ability point purchase");
 		ctx.setScreen(() -> null);
 		ctx.waitTicks(2);
-		buySkillPoint(ctx);
 		check(skillPoints() == 1 && xpLevel() == 0, "level 10 should buy 1 point and leave level 0, points " + skillPoints() + ", level " + xpLevel());
 
 		setXpLevel(30);
@@ -791,7 +798,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		check(skills().masteryPoints() == 5, "maxing the tree should keep mastery points, " + skills());
 		ctx.runOnClient(mc -> {
 			ClientPlayNetworking.send(new ModPayloads.BulkMastery(-1, false));
-			ClientPlayNetworking.send(new ModPayloads.BulkMastery(SkillNode.LAUNCH_MASTERY.ordinal(), false));
+			ClientPlayNetworking.send(new ModPayloads.BulkMastery(SkillNode.WEAPON_FORMS.ordinal(), false)); // no mastery
 			ClientPlayNetworking.send(new ModPayloads.BulkMastery(SkillNode.CORE_ENERGY.ordinal(), false));
 		});
 		ctx.waitTicks(3);
@@ -846,17 +853,22 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		check(near(server.computeOnServer(s -> SkillTree.maxEnergy(player(s))), 100f * (1f + 0.5f + 0.25f)), "mastery should only count on a maxed skill");
 		server.runCommand("jessemod skills set @a core_energy 3");
 
-		// Buying with XP: 200 XP a point.
-		setXpLevel(30);
+		// The server must reject 99 XP and accept exactly 100.
+		setXpLevel(0);
+		server.runCommand("xp add @a 99 points");
 		int before = skills().masteryPoints();
-		int xpBefore = server.computeOnServer(s -> SkillTree.totalXp(player(s)));
 		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.BuySkillPoint(true)));
 		ctx.waitTicks(3);
-		check(skills().masteryPoints() == before + 1, "200 XP should buy a mastery point, " + skills());
-		int xpAfter = server.computeOnServer(s -> SkillTree.totalXp(player(s)));
-		check(xpBefore - xpAfter == SkillTree.MASTERY_XP_PER_POINT, "a mastery point should cost 200 XP, cost " + (xpBefore - xpAfter));
+		check(skills().masteryPoints() == before && server.computeOnServer(s -> SkillTree.totalXp(player(s))) == 99,
+				"99 XP should be insufficient and retained");
+		server.runCommand("xp add @a 1 points");
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.BuySkillPoint(true)));
+		ctx.waitTicks(3);
+		check(skills().masteryPoints() == before + 1 && server.computeOnServer(s -> SkillTree.totalXp(player(s))) == 0,
+				"100 XP should buy exactly one mastery point, " + skills());
 
-		// 30 hostile kills: one more point.
+		// 15 hostile kills: one more point.
+		check(SkillTree.MASTERY_KILLS_PER_POINT == 15, "one mastery point should take 15 hostile kills");
 		int beforeKills = skills().masteryPoints();
 		server.runOnServer(s -> {
 			ServerPlayer p = player(s);
@@ -870,7 +882,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		});
 		ctx.waitTicks(3);
 		check(skills().masteryPoints() == beforeKills + 1 && skills().masteryKills() == 0,
-				"30 hostile kills should earn a mastery point, " + skills());
+				"15 hostile kills should earn a mastery point, " + skills());
 
 		// Right-click takes one mastery point back out of a skill.
 		int total = skills().masteryPoints() + skills().masterySpent();
@@ -958,16 +970,18 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
 		ctx.waitForScreen(SkillTreeScreen.class);
 		ctx.waitTicks(3);
-		ctx.takeScreenshot("jessemod_mastery_kill_progress"); // "Next point in 16.6 kills"
+		ctx.takeScreenshot("jessemod_mastery_kill_progress"); // "Next point in 1.6 kills"
 		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
 		ctx.waitTicks(3);
 
-		// Across a point: 25 kills + a 15-kill mob (300 HP) -> 1 point, 10 kills left.
+		// The old 30-kill threshold allowed saves with 15–29.9 credits. Carry those over once.
 		server.runOnServer(s -> SkillManager.set(player(s), withKillTenths(SkillTree.data(player(s)), 250)));
-		check(skills().masteryKillTenths() == 250, "progress should be set to 25 kills, " + skills());
-		check(killHostile(300f) == 100 && skills().masteryPoints() == 1, "25 + 15 kills should give 1 point and leave 10, " + skills());
-		// One big kill can give several points: 10 + 50 kills (1000 HP) -> 2 points, nothing left.
-		check(killHostile(1000f) == 0 && skills().masteryPoints() == 3, "10 + 50 kills should give 2 points and leave 0, " + skills());
+		SkillData migrated = skills();
+		check(migrated.masteryKillTenths() == 100 && migrated.masteryPoints() == 1, "25 old kills should give 1 point and leave 10");
+		check(SkillData.CODEC.parse(JsonOps.INSTANCE, SkillData.CODEC.encodeStart(JsonOps.INSTANCE, migrated).getOrThrow())
+				.getOrThrow().equals(migrated), "reloading should not duplicate migrated points");
+		check(killHostile(300f) == 100 && skills().masteryPoints() == 2, "15 more kills should keep the 10-kill remainder, " + skills());
+		check(killHostile(1000f) == 0 && skills().masteryPoints() == 6, "10 + 50 kills should give 4 points and leave 0, " + skills());
 
 		// Room for just one more mastery point: a big kill gives that one and drops the rest; then kills stop counting.
 		server.runOnServer(s -> {
@@ -981,6 +995,9 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 		// Saves: old ones stored whole kills; new ones store tenths and never write the old field.
 		check(decodeSkills("{\"mastery_kills\": 7}").masteryKillTenths() == 70, "an old save's 7 kills should load as 7");
+		SkillData legacy = decodeSkills("{\"mastery_kills\": 29, \"mastery\": {\"core_mastery\": 25}}");
+		check(legacy.masteryPoints() == 1 && legacy.masteryKillTenths() == 140 && legacy.mastery(SkillNode.CORE_MASTERY) == 25,
+				"legacy kills and invested Core points should carry over");
 		check(decodeSkills("{\"mastery_kills\": 7, \"mastery_kill_tenths\": 34}").masteryKillTenths() == 34, "tenths win over the old field");
 		check(decodeSkills("{}").masteryKillTenths() == 0, "no field: no progress");
 		SkillData progress = withKillTenths(SkillData.maxed(), 34);
@@ -991,6 +1008,76 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		server.runOnServer(s -> SkillManager.set(player(s), saved));
 		clearArena();
 		refill();
+	}
+
+	/** The tree pauses a private world but still processes purchases, attachment sync and bulk edits. */
+	private void testMasteryRanks(ClientGameTestContext ctx) {
+		check(SkillTree.TOTAL_MASTERY == 925, "the whole tree should hold 925 mastery points");
+		SkillData saved = skills();
+		SkillData halfway = SkillData.maxed().withMastery(SkillNode.CORE_MASTERY, 25)
+				.withMastery(SkillNode.LAUNCH_MASTERY, 25).withMastery(SkillNode.WEAPON_ULTIMATE, 50)
+				.withMasteryPoints(99);
+		server.runOnServer(s -> {
+			SkillManager.set(player(s), halfway);
+			PowerState state = PowerManager.get(player(s));
+			state.energy = 1;
+			state.energyRegenDelay = 0;
+		});
+		setXpLevel(0);
+		server.runCommand("xp add @a 100 points");
+		ctx.waitTicks(4);
+		check(server.computeOnServer(s -> near(SkillTree.maxEnergy(player(s)), 212.5f)
+				&& near(SkillTree.speedBonus(player(s)), 0.90f)
+				&& near(SkillTree.energyRegenPerTick(player(s)), PowerConfig.ENERGY_REGEN_PER_TICK * 1.675f)),
+				"25 Core points should be halfway to each maximum");
+		ctx.getInput().pressKey(ModKeyMappings.SKILL_TREE);
+		ctx.waitForScreen(SkillTreeScreen.class);
+		ctx.waitTicks(4);
+		check(ctx.computeOnClient(mc -> mc.isPaused()) && server.computeOnServer(MinecraftServer::isPaused),
+				"the Skill Tree should pause both the client and its private world");
+		long pausedAt = server.computeOnServer(s -> player(s).level().getGameTime());
+		float pausedEnergy = energy();
+		// Fabric's button helper translates without arguments. Include the price in the label.
+		ctx.clickScreenButton(Component.translatable("screen.jessemod.skill_tree.buy_mastery", 100).getString());
+		ctx.waitTicks(4);
+		check(ctx.computeOnClient(mc -> SkillTree.data(mc.player).masteryPoints() == 100 && SkillTree.totalXp(mc.player) == 0),
+				"the paused tree should receive both the purchased point and the updated XP balance");
+
+		// Capture the longest tooltip with all spend and refund hints visible.
+		double[] cursor = ctx.computeOnClient(mc -> {
+			var screen = mc.gui.screen();
+			double scale = Math.min(1.0, (screen.height - 76) / 350.0);
+			double y = (screen.height + 12) / 2 + 144 * scale;
+			return new double[] {mc.getWindow().getScreenWidth() / 2.0, y * mc.getWindow().getScreenHeight() / screen.height};
+		});
+		ctx.getInput().setCursorPos(cursor[0], cursor[1]);
+		ctx.waitTicks(3);
+		ctx.takeScreenshot("jessemod_weapon_mastery");
+		ctx.runOnClient(mc -> {
+			for (SkillNode node : List.of(SkillNode.CORE_MASTERY, SkillNode.LAUNCH_MASTERY, SkillNode.WEAPON_ULTIMATE)) {
+				ClientPlayNetworking.send(new ModPayloads.BulkMastery(node.ordinal(), false));
+			}
+		});
+		ctx.waitTicks(4);
+		SkillData full = skills();
+		check(full.masteryPoints() == 0 && full.mastery(SkillNode.CORE_MASTERY) == 50
+						&& full.mastery(SkillNode.LAUNCH_MASTERY) == 50 && full.mastery(SkillNode.WEAPON_ULTIMATE) == 100,
+				"bulk fill should reach the three new caps exactly, " + full);
+		check(ctx.computeOnClient(mc -> SkillTree.data(mc.player).equals(full)
+				&& near(SkillTree.maxEnergy(mc.player), 225f) && near(SkillTree.speedBonus(mc.player), 1.0f)
+				&& near(SkillTree.energyRegenPerTick(mc.player), PowerConfig.ENERGY_REGEN_PER_TICK * 1.75f)),
+				"50 Core points should retain the original +50% energy, +40% speed, +30% regen");
+		ctx.runOnClient(mc -> ClientPlayNetworking.send(new ModPayloads.BulkMastery(SkillNode.WEAPON_ULTIMATE.ordinal(), true)));
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> SkillTree.data(mc.player).masteryPoints() == 100
+				&& SkillTree.data(mc.player).mastery(SkillNode.WEAPON_ULTIMATE) == 0), "a paused bulk refund should sync");
+		check(server.computeOnServer(s -> player(s).level().getGameTime()) == pausedAt, "the world advanced during skill edits");
+		check(near(pausedEnergy, energy()), "energy regenerated during pause");
+		ctx.getInput().pressKey(GLFW.GLFW_KEY_ESCAPE);
+		ctx.waitTicks(5);
+		check(ctx.computeOnClient(mc -> !mc.isPaused() && mc.gui.screen() == null)
+				&& server.computeOnServer(s -> player(s).level().getGameTime()) > pausedAt, "Esc should resume the world");
+		server.runOnServer(s -> SkillManager.set(player(s), saved));
 	}
 
 	// ---- Skill tree -------------------------------------------------------------
@@ -1084,7 +1171,7 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		check(server.computeOnServer(s -> ServiceWeaponItem.shotsPerFullAmmo(player(s), WeaponForm.GRIP)) == 12,
 				"without overheating Grip should hold 12 full shots");
 
-		// Weapon Mastery: Shatter +7 pellets, Pierce +100% damage, Charge +75% (on top of the shared Firepower bonus).
+		// Weapon Mastery: Shatter +4 pellets, Pierce +100% damage, Charge +75% (on top of the shared Firepower bonus).
 		int ultimateLevel = server.computeOnServer(s -> SkillTree.data(player(s)).level(SkillNode.WEAPON_ULTIMATE));
 		server.runCommand("jessemod skills set @a weapon_ultimate 1");
 		check(server.computeOnServer(s -> SkillTree.pellets(player(s), WeaponForm.SHATTER)) == WeaponForm.SHATTER.pellets + 4,
@@ -1095,10 +1182,10 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		float chargeExtra = server.computeOnServer(s -> SkillTree.weaponDamageMultiplier(player(s), WeaponForm.CHARGE)
 				- SkillTree.weaponDamageMultiplier(player(s), WeaponForm.GRIP));
 		check(Math.abs(chargeExtra - 0.75f) < 1.0E-4f, "Weapon Mastery should give Charge +75% damage, got +" + chargeExtra);
-		// Spin: 2.25x the fire rate and 1.2x damage, multiplying the Firepower bonus.
-		float spinRatio = server.computeOnServer(s -> SkillTree.weaponDamageMultiplier(player(s), WeaponForm.SPIN)
-				/ SkillTree.weaponDamageMultiplier(player(s), WeaponForm.GRIP));
-		check(Math.abs(spinRatio - 1.2f) < 1.0E-4f, "Weapon Mastery should give Spin 1.2x damage, got x" + spinRatio);
+		// Spin: 2.25x the fire rate and +20% of base damage.
+		float spinExtra = server.computeOnServer(s -> SkillTree.weaponDamageMultiplier(player(s), WeaponForm.SPIN)
+				- SkillTree.weaponDamageMultiplier(player(s), WeaponForm.GRIP));
+		check(near(spinExtra, 0.20f), "Weapon Mastery should give Spin +20% damage, got +" + spinExtra);
 		float spinRate = server.computeOnServer(s -> SkillTree.shotsPerFire(player(s), WeaponForm.SPIN) * 20f
 				/ SkillTree.fireCooldown(player(s), WeaponForm.SPIN));
 		check(Math.abs(spinRate - 2.25f * 20f / WeaponForm.SPIN.cooldown) < 1.0E-4f, "Weapon Mastery should give Spin 2.25x fire rate, got " + spinRate + "/s");
@@ -1357,6 +1444,147 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 
 		setForm(ctx, WeaponForm.GRIP);
 		clearArena();
+	}
+
+	/** Exercise real mastery shots with Firepower to check how their damage bonuses stack. */
+	private void testWeaponMastery(ClientGameTestContext ctx) {
+		server.runCommand("jessemod skills set @a weapon_ultimate 1");
+		server.runCommand("jessemod skills set @a weapon_damage 3");
+		float gripBody = WeaponForm.GRIP.damage * 1.75f;
+		for (int rank : new int[] {0, 40, 80}) {
+			clearArena();
+			server.runCommand("jessemod skills mastery set @a weapon_ultimate " + rank);
+			int first = spawnTestZombie(floorPos(0, -6), 100f, 0);
+			int next = spawnTestZombie(floorPos(4, -6), 100f, 0);
+			int ally = spawnTestZombie(floorPos(2, -6), 100f, 0);
+			int blocked = spawnTestZombie(floorPos(-2, -6), 100f, 0);
+			server.runOnServer(s -> {
+				player(s).level().getEntity(ally).setAttached(ModAttachments.SEIZED_BY, player(s).getUUID());
+				PowerState state = PowerManager.get(player(s));
+				state.ammo = 50;
+				state.ammoRegenDelay = PowerConfig.AMMO_REGEN_DELAY;
+			});
+			fill(-1, 0, -7, -1, 2, -5, "minecraft:stone");
+			aimAt(ctx, floorPos(0, -6).add(0, 0.9, 0));
+			ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+			ctx.waitTicks(5);
+			float initialHit = gripBody + WeaponForm.GRIP.damage * rank / 200f;
+			check(near(healthLost(first), initialHit + (rank == 80 ? gripBody : 0f))
+							&& near(healthLost(next), rank > 0 ? gripBody : 0f),
+					"Grip at rank " + rank + " dealt " + healthLost(first) + " to the first enemy and " + healthLost(next) + " to the next");
+			check(near(healthLost(ally), 0) && near(healthLost(blocked), 0), "ricochets must respect allies and cover");
+			check(near(ammo(), 50), "a Grip shot should refund its cost exactly once");
+		}
+
+		// At 250%, every shot returns once. Only some take a third hop back to the second enemy.
+		clearArena();
+		server.runCommand("jessemod skills mastery set @a weapon_ultimate 100");
+		check(near(SkillTree.gripBounceChance(100), 2.5f), "max Grip should have a 50% chance of a third bounce");
+		int original = spawnTestZombie(floorPos(0, -6), 500f, 0);
+		int ricochet = spawnTestZombie(floorPos(4, -6), 500f, 0);
+		aimAt(ctx, floorPos(0, -6).add(0, 0.9, 0));
+		server.runOnServer(s -> {
+			ServerPlayer p = player(s);
+			p.getRandom().setSeed(0L);
+			WeaponFiring.onTrigger(p, true);
+			for (int i = 0; i < 15 * WeaponForm.GRIP.cooldown; i++) WeaponFiring.tick(p, PowerManager.get(p));
+			WeaponFiring.onTrigger(p, false);
+		});
+		float volley = 16 * gripBody;
+		check(near(healthLost(original), 2 * volley + 16 * WeaponForm.GRIP.damage * 0.50f)
+						&& healthLost(ricochet) > volley && healthLost(ricochet) < 2 * volley,
+				"250% should guarantee a return with a chance of a third bounce, got " + healthLost(original) + " and " + healthLost(ricochet));
+
+		// Four shells at 1.5 shots/s span 40 ticks, including the fractional tick between shots.
+		clearArena();
+		refill();
+		server.runCommand("jessemod skills mastery set @a weapon_ultimate 50");
+		setForm(ctx, WeaponForm.SHATTER);
+		ctx.waitTicks(WeaponForm.GRIP.cooldown);
+		server.runOnServer(s -> {
+			ServerPlayer p = player(s);
+			check(SkillTree.pellets(p, WeaponForm.SHATTER) == 13, "half mastery should give Shatter 13 pellets");
+			check(near(SkillTree.weaponDamageMultiplier(p, WeaponForm.SPIN), 2.35f)
+					&& near(SkillTree.ammoCost(p, WeaponForm.SPIN), WeaponForm.SPIN.ammoCost * 5f / 24f),
+					"Spin damage and cost at 50 points");
+			check(near(SkillTree.weaponDamageMultiplier(p, WeaponForm.CHARGE), 2.875f), "half mastery should add 112.5% Charge damage");
+			PowerState state = PowerManager.get(p);
+			WeaponFiring.onTrigger(p, true);
+			for (int tick = 1; tick < 40; tick++) WeaponFiring.tick(p, state);
+			check(near(state.ammo, 25), "only three Shatter shells should fire by tick 39");
+			WeaponFiring.tick(p, state);
+			WeaponFiring.onTrigger(p, false);
+			check(near(state.ammo, 0), "the fourth Shatter shell should fire on tick 40");
+		});
+		server.runCommand("jessemod skills mastery set @a weapon_ultimate 100");
+		refill();
+		ctx.waitTicks(16);
+		int close = spawnTestZombie(floorPos(0, -2), 100f, 0);
+		aimAt(ctx, floorPos(0, -2).add(0, 0.7, 0));
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(3);
+		check(near(healthLost(close), 14 * WeaponForm.SHATTER.damage * 1.75f)
+						&& server.computeOnServer(s -> SkillTree.fireCooldown(player(s), WeaponForm.SHATTER)) == 10,
+				"max Shatter should fire 14 pellets twice a second, damage " + healthLost(close));
+
+		clearArena();
+		refill();
+		setForm(ctx, WeaponForm.SPIN);
+		ctx.waitTicks(8);
+		int spin = spawnTestZombie(floorPos(0, -3), 100f, 0);
+		aimAt(ctx, floorPos(0, -3).add(0, 0.9, 0));
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(3);
+		check(near(healthLost(spin), 2 * WeaponForm.SPIN.damage * 2.75f)
+						&& near(ammo(), PowerConfig.MAX_AMMO - 2 * WeaponForm.SPIN.ammoCost / 6),
+				"two Spin bullets should use 1/6 ammo each and add +100% to Firepower, ammo " + ammo() + ", damage " + healthLost(spin));
+
+		// One beam hits a head and an elevated body on each side of the range threshold.
+		clearArena();
+		refill();
+		fill(-2, -1, -39, 2, -1, -15, "minecraft:stone");
+		fill(-2, 0, -39, 2, 4, -15, "minecraft:air");
+		fill(0, 0, -12, 0, 0, -12, "minecraft:stone");
+		fill(0, 0, -36, 0, 0, -36, "minecraft:stone");
+		int nearHead = spawnTestZombie(floorPos(0, -8), 500f, 0);
+		int nearBody = spawnTestZombie(floorPos(0, -12).add(0, 1, 0), 500f, 0);
+		int farHead = spawnTestZombie(floorPos(0, -32), 500f, 0);
+		int farBody = spawnTestZombie(floorPos(0, -36).add(0, 1, 0), 500f, 0);
+		setForm(ctx, WeaponForm.PIERCE);
+		ctx.getInput().lookAt(180f, 0f);
+		ctx.waitTicks(3);
+		ctx.getInput().pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT);
+		ctx.waitTicks(3);
+		float body = WeaponForm.PIERCE.damage * 2.75f;
+		float head = WeaponForm.PIERCE.damage * (2.75f + PowerConfig.HEADSHOT_MULTIPLIER - 1f + 1.50f);
+		check(near(healthLost(nearHead), head) && near(healthLost(nearBody), body)
+						&& near(healthLost(farHead), 2 * head) && near(healthLost(farBody), 2 * body),
+				"Pierce should double final damage only for hits at long range, got "
+						+ healthLost(nearHead) + ", " + healthLost(nearBody) + ", " + healthLost(farHead) + ", " + healthLost(farBody));
+		check(near(SkillTree.pierceRangeDamageMultiplier(100, 29.999), 1f)
+						&& near(SkillTree.pierceRangeDamageMultiplier(100, 30), 2f),
+				"Pierce distance bonus starts at 30 blocks");
+		check(near(SkillTree.pierceRangeDamageMultiplier(0, 30), 1f)
+						&& near(SkillTree.pierceRangeDamageMultiplier(50, 30), 1.5f),
+				"Pierce distance bonus should scale with mastery");
+
+		clearArena();
+		setForm(ctx, WeaponForm.CHARGE);
+		fill(-4, 0, -10, 4, 5, -10, "minecraft:stone");
+		ctx.waitTicks(20);
+		for (int stage = 0; stage < 3; stage++) {
+			int index = stage;
+			int ticks = 4 + 6 * stage;
+			check(server.computeOnServer(s -> ServiceWeaponItem.chargeRounds(player(s), ticks - 1) == index
+							&& ServiceWeaponItem.chargeRounds(player(s), ticks) == index + 1)
+					&& ctx.computeOnClient(mc -> ServiceWeaponItem.chargeStageFill(mc.player, WeaponForm.CHARGE, index, ticks - 1) < 1f
+							&& ServiceWeaponItem.chargeStageFill(mc.player, WeaponForm.CHARGE, index, ticks) == 1f),
+					"both sides should load round " + (stage + 1) + " on tick " + ticks);
+		}
+		check(server.computeOnServer(s -> near(ChargeRoundEntity.blastCenterDamage(player(s)), PowerConfig.CHARGE_BLAST_DAMAGE * 3.25f)),
+				"max Charge should add 150% blast damage");
+		check(fireChargeTracked(ctx, 18).size() == 3, "max Charge should fire all three rounds after 18 ticks");
+		giveTestKit(ctx);
 	}
 
 	// ---- Launch ---------------------------------------------------------------
@@ -1749,6 +1977,106 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 		ctx.waitTicks(25);
 		check(server.computeOnServer(s -> zombiesNear(s, lone, 2.0).isEmpty()),
 				"three cobblestone blocks into one zombie (3 x 11 damage) should kill it");
+	}
+
+	/** Count accepted hits per object so one oversized damage event cannot satisfy a double-hit check. */
+	private static final class LaunchTarget extends Zombie {
+		final Map<Integer, Integer> hits = new LinkedHashMap<>();
+
+		LaunchTarget(ServerLevel level, Vec3 pos) {
+			super(level);
+			setPos(pos);
+			setNoAi(true);
+			getAttribute(Attributes.MAX_HEALTH).setBaseValue(200);
+			getAttribute(Attributes.ARMOR).setBaseValue(0);
+			setHealth(200);
+		}
+
+		@Override
+		public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
+			boolean hurt = super.hurtServer(level, source, amount);
+			if (hurt && source.getDirectEntity() instanceof LaunchedBlockEntity object) {
+				hits.merge(object.getId(), 1, Integer::sum);
+			}
+			return hurt;
+		}
+	}
+
+	private void testLaunchMastery(ClientGameTestContext ctx) {
+		for (int rank : new int[] {0, 25, 50}) {
+			clearArena();
+			refill();
+			server.runCommand("jessemod skills mastery set @a launch_mastery " + rank);
+			int target = server.computeOnServer(s -> {
+				ServerPlayer p = player(s);
+				LaunchTarget dummy = new LaunchTarget(p.level(), floorPos(0, -10));
+				p.level().addFreshEntity(dummy);
+				dummy.setHealth(50 + rank);
+				check(LaunchAbility.isPickableMob(p, dummy), "pickup at the exact threshold, rank " + rank);
+				dummy.setHealth(51 + rank);
+				check(!LaunchAbility.isPickableMob(p, dummy), "reject pickup above the threshold, rank " + rank);
+				dummy.setHealth(200);
+				p.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.COBBLESTONE, 3));
+				for (int i = 0; i < 3; i++) LaunchAbility.grabFromInventory(p);
+				check(heldObjects(s).size() == 3, "the test should launch three objects");
+				// With this seed exactly one of the first three rolls is below 50%.
+				p.getRandom().setSeed(0L);
+				LaunchAbility.throwAll(p, List.of(dummy.getId()));
+				return dummy.getId();
+			});
+			ctx.waitTicks(12);
+			server.runOnServer(s -> {
+				ServerPlayer p = player(s);
+				LaunchTarget dummy = (LaunchTarget) p.level().getEntity(target);
+				int hits = rank == 0 ? 3 : rank == 25 ? 4 : 6;
+				float perHit = LaunchDamage.forBlock(p.level(), base, Blocks.COBBLESTONE.defaultBlockState())
+						* SkillTree.launchDamageMultiplier(p, false);
+				check(dummy.hits.size() == 3 && dummy.hits.values().stream().allMatch(n -> n <= 2)
+							&& dummy.hits.values().stream().mapToInt(Integer::intValue).sum() == hits
+							&& near(dummy.getMaxHealth() - dummy.getHealth(), hits * perHit),
+						"rank " + rank + " should register " + hits + " separate hits, got " + dummy.hits + " and " + dummy.getHealth() + " HP");
+			});
+		}
+
+		// At maximum mastery the client should highlight a 50%-health mob, and the server should accept it.
+		clearArena();
+		refill();
+		int weak = spawnTestZombie(floorPos(0, -5), 20f, 0);
+		server.runOnServer(s -> ((Zombie) player(s).level().getEntity(weak)).setHealth(10f));
+		aimAt(ctx, floorPos(0, -5).add(0, 1, 0));
+		ctx.waitTicks(3);
+		check(ctx.computeOnClient(mc -> ClientAbilityController.highlightedMob() instanceof Zombie z && z.getId() == weak),
+				"50% health should be highlighted with max Launch Mastery");
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(4);
+		check(heldCount() == 1, "max mastery should pick up the highlighted mob");
+		int bodyTarget = spawnTestZombie(floorPos(0, -10), 100f, 0);
+		aimAt(ctx, floorPos(0, -10).add(0, 1, 0));
+		ctx.getInput().pressKey(ModKeyMappings.LAUNCH);
+		ctx.waitTicks(15);
+		check(near(healthLost(bodyTarget), 2 * PowerConfig.LAUNCH_MOB_DAMAGE * 1.4f), "the thrown body should hit twice");
+
+		// A projectile's pass-through and a TNT blast each use the same roll as their direct victim.
+		for (var item : List.of(Items.ARROW, Items.TNT)) {
+			clearArena();
+			refill();
+			int direct = spawnTestZombie(floorPos(0, -9), 100f, 0);
+			int behind = spawnTestZombie(floorPos(0, -11), 100f, 0);
+			server.runOnServer(s -> {
+				ServerPlayer p = player(s);
+				p.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(item));
+				LaunchAbility.grabFromInventory(p);
+				LaunchAbility.throwAll(p, List.of(direct));
+			});
+			ctx.waitTicks(15);
+			float primary = item == Items.ARROW ? PowerConfig.LAUNCH_ARROW_DAMAGE * 1.55f : PowerConfig.CHARGE_BLAST_DAMAGE;
+			float secondary = item == Items.ARROW ? primary * PowerConfig.LAUNCH_COLLATERAL_FRACTION : primary * 0.5f;
+			check(near(healthLost(direct), 2 * primary) && near(healthLost(behind), 2 * secondary),
+					item + " should repeat each target's own damage, got " + healthLost(direct) + " and " + healthLost(behind));
+			check(launchObjectCount() == 0 && itemCount(item) == 0, "one throw should consume one " + item);
+		}
+		checkFloorIntact("mastered TNT");
+		giveTestKit(ctx);
 	}
 
 	/** Dense blocks/mobs (tags) hit harder; obsidian can now be launched. */
@@ -3546,7 +3874,6 @@ public class JesseModClientGameTest implements FabricClientGameTest {
 	/** Defensive Mastery's mastery: +2% Ground Slam reach and radius a point, up to 50 (96 blocks, radius 8). */
 	private void testSlamMastery(ClientGameTestContext ctx) {
 		check(SkillTree.masteryCap(SkillNode.DEFENSIVE_MASTERY) == 50, "Defensive Mastery should take 50 mastery points");
-		check(SkillTree.TOTAL_MASTERY == 750, "the mastery total should be 750, is " + SkillTree.TOTAL_MASTERY);
 		server.runCommand("jessemod skills max @a");
 		server.runCommand("jessemod skills mastery set @a defensive_mastery 0");
 		ctx.waitTicks(3);

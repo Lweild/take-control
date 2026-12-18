@@ -321,10 +321,17 @@ public class ChargeRoundEntity extends Entity {
 	 * ({@link LaunchedBlockEntity}), which goes off like one Charge round.
 	 */
 	public static void blast(ServerLevel level, Entity source, Entity owner, Vec3 at, float centerDamage, float radius) {
+		blast(level, source, owner, at, centerDamage, radius, false);
+	}
+
+	static void blast(ServerLevel level, Entity source, Entity owner, Vec3 at, float centerDamage, float radius,
+					  boolean doubleHit) {
 		DamageSource damageSource = level.damageSources().explosion(source, owner);
+		SparingCalculator calculator = new SparingCalculator(owner, centerDamage, doubleHit);
 		// Vanilla reaches entities within 2 x power, so power = radius / 2. Damage is ours (see below).
-		level.explode(source, damageSource, new SparingCalculator(owner, centerDamage), at.x, at.y, at.z, radius / 2f,
+		level.explode(source, damageSource, calculator, at.x, at.y, at.z, radius / 2f,
 				false, Level.ExplosionInteraction.NONE);
+		calculator.applySecondHits(level, damageSource);
 	}
 
 	/**
@@ -355,10 +362,13 @@ public class ChargeRoundEntity extends Entity {
 	private static final class SparingCalculator extends ExplosionDamageCalculator {
 		private final Entity owner;
 		private final float centerDamage;
+		/** Only thrown TNT can roll a second hit. Cache the damage vanilla used for each blast victim. */
+		private final List<BlastHit> secondHits;
 
-		SparingCalculator(Entity owner, float centerDamage) {
+		SparingCalculator(Entity owner, float centerDamage, boolean doubleHit) {
 			this.owner = owner;
 			this.centerDamage = centerDamage;
+			this.secondHits = doubleHit ? new ArrayList<>() : null;
 		}
 
 		@Override
@@ -374,7 +384,22 @@ public class ChargeRoundEntity extends Entity {
 		public float getEntityDamageAmount(Explosion explosion, Entity entity, float seenPercent) {
 			double reach = explosion.radius() * 2.0;
 			double f = Math.min(1.0, entity.getBoundingBox().getCenter().distanceTo(explosion.center()) / reach);
-			return (float) (centerDamage * seenPercent * (1.0 - 0.75 * f));
+			float amount = (float) (centerDamage * seenPercent * (1.0 - 0.75 * f));
+			if (secondHits != null && amount > 0f && entity.isAlive()) {
+				// ServerExplosion calls this after its target checks, directly before the first hurtServer.
+				entity.invulnerableTime = 0;
+				secondHits.add(new BlastHit(entity, amount));
+			}
+			return amount;
+		}
+
+		void applySecondHits(ServerLevel level, DamageSource source) {
+			if (secondHits == null) return;
+			for (BlastHit hit : secondHits) {
+				if (hit.target().isAlive()) {
+					LaunchDamage.hitIgnoringCooldown(level, hit.target(), source, hit.amount());
+				}
+			}
 		}
 
 		@Override
@@ -382,6 +407,8 @@ public class ChargeRoundEntity extends Entity {
 			return owner != null && entity == owner ? 0f : super.getKnockbackMultiplier(entity);
 		}
 	}
+
+	private record BlastHit(Entity target, float amount) {}
 
 	@Override
 	public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {

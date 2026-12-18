@@ -4,6 +4,9 @@ import com.jesse.jessemod.power.PowerConfig;
 import com.jesse.jessemod.registry.ModTags;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
@@ -32,5 +35,10 @@ public final class LaunchDamage {
 
 	public static float forMob(EntityType<?> type) {
 		return isDense(type) ? PowerConfig.LAUNCH_DENSE_DAMAGE : PowerConfig.LAUNCH_MOB_DAMAGE;
+	}
+
+	static boolean hitIgnoringCooldown(ServerLevel level, Entity target, DamageSource source, float amount) {
+		target.invulnerableTime = 0;
+		return target.hurtServer(level, source, amount);
 	}
 }

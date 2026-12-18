@@ -32,6 +32,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.IntToDoubleFunction;
 
 /**
  * The skill tree (Skill Tree key, K by default). Four branches around an always-unlocked centre,
@@ -84,6 +85,8 @@ public class SkillTreeScreen extends Screen {
 	private Button buyButton;
 	/** XP the Buy button's tooltip was last built for (rebuilt only when it changes). */
 	private int buyTooltipXp = -1;
+	/** Keep the spendable-node pulse moving while single-player simulation is paused. */
+	private int animationTicks;
 	/** Whether the Buy button currently buys mastery points (it switches once no more ability points can be had). */
 	private boolean buyingMastery;
 	private int resetConfirm;
@@ -244,14 +247,10 @@ public class SkillTreeScreen extends Screen {
 
 	@Override
 	public void tick() {
+		animationTicks++;
 		if (resetConfirm > 0) resetConfirm--;
 		updateResetButton();
 		updateBuyButton();
-	}
-
-	@Override
-	public boolean isPauseScreen() {
-		return false;
 	}
 
 	@Override
@@ -333,7 +332,7 @@ public class SkillTreeScreen extends Screen {
 		LocalPlayer player = minecraft.player;
 		if (player == null) return;
 		SkillData data = SkillTree.data(player);
-		float time = player.tickCount + partialTick;
+		float time = animationTicks + partialTick;
 
 		drawHeader(g, player, data);
 
@@ -549,19 +548,27 @@ public class SkillTreeScreen extends Screen {
 		if (cap <= 0) return;
 		int mastery = data.mastery(node);
 		boolean open = SkillTree.masteryOpen(player);
+		int activeMastery = SkillTree.mastery(player, node);
+		List<Component> ranges = describeMasteryRange(node, activeMastery, cap);
 		lines.add(Component.empty());
-		lines.add(Component.translatable("screen.jessemod.skill_tree.mastery", mastery, cap).withColor(COLOR_MASTERY & 0xFFFFFF));
+		String heading = !ranges.isEmpty() && activeMastery < cap
+				? "screen.jessemod.skill_tree.mastery_range" : "screen.jessemod.skill_tree.mastery";
+		lines.add(Component.translatable(heading, mastery, cap).withColor(COLOR_MASTERY & 0xFFFFFF));
+		ChatFormatting now = SkillTree.has(player, node) ? ChatFormatting.WHITE : ChatFormatting.DARK_GRAY;
+		for (Component line : ranges) lines.add(line.copy().withStyle(now));
 		if (!open && mastery == 0) {
 			lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_locked").withStyle(ChatFormatting.DARK_GRAY));
 			return;
 		}
-		ChatFormatting now = open ? ChatFormatting.WHITE : ChatFormatting.DARK_GRAY;
-		for (Component line : describeMastery(node, mastery)) {
-			lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_now").append(line).withStyle(now));
-		}
-		if (mastery < cap) {
-			for (Component line : describeMastery(node, cap)) {
-				lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_max").append(line).withStyle(ChatFormatting.DARK_GRAY));
+		if (ranges.isEmpty()) {
+			for (Component line : describeMastery(node, mastery)) {
+				lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_now").append(line)
+						.withStyle(open ? ChatFormatting.WHITE : ChatFormatting.DARK_GRAY));
+			}
+			if (mastery < cap) {
+				for (Component line : describeMastery(node, cap)) {
+					lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_max").append(line).withStyle(ChatFormatting.DARK_GRAY));
+				}
 			}
 		}
 		boolean bulk = ClientPlayNetworking.canSend(ModPayloads.BulkMastery.TYPE);
@@ -572,11 +579,16 @@ public class SkillTreeScreen extends Screen {
 		} else if (data.masteryPoints() <= 0) {
 			lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_no_points").withStyle(ChatFormatting.RED));
 		} else if (!data.canUpgrade(node)) {
-			lines.add(Component.translatable(node == SkillNode.CORE_HEALTH ? "screen.jessemod.skill_tree.mastery_click_heart"
-					: node == SkillNode.SHIELD ? "screen.jessemod.skill_tree.mastery_click_durability"
-					: node == SkillNode.EVADE ? "screen.jessemod.skill_tree.mastery_click_block"
-					: node == SkillNode.DEFENSIVE_MASTERY ? "screen.jessemod.skill_tree.mastery_click_slam"
-					: "screen.jessemod.skill_tree.mastery_click", Math.round(SkillTree.SLAM_MASTERY_STEP * 100)).withColor(COLOR_MASTERY & 0xFFFFFF));
+			String hint = switch (node) {
+				case CORE_MASTERY, LAUNCH_MASTERY, WEAPON_ULTIMATE -> "mastery_click_rank";
+				case CORE_HEALTH -> "mastery_click_heart";
+				case SHIELD -> "mastery_click_durability";
+				case EVADE -> "mastery_click_block";
+				case DEFENSIVE_MASTERY -> "mastery_click_slam";
+				default -> "mastery_click";
+			};
+			lines.add(Component.translatable("screen.jessemod.skill_tree." + hint, Math.round(SkillTree.SLAM_MASTERY_STEP * 100))
+					.withColor(COLOR_MASTERY & 0xFFFFFF));
 			if (bulk && data.masteryToSpend(node) > 1) {
 				lines.add(Component.translatable("screen.jessemod.skill_tree.mastery_fill", data.masteryToSpend(node)).withStyle(ChatFormatting.GREEN));
 			}
@@ -602,10 +614,6 @@ public class SkillTreeScreen extends Screen {
 			case CORE_ENERGY -> desc(node, pct(mastered(SkillTree.MAX_ENERGY_BONUS, mastery)));
 			case CORE_ENERGY_REGEN -> desc(node, pct(mastered(SkillTree.ENERGY_REGEN_BONUS, mastery)));
 			case CORE_HEALTH -> desc(node, SkillTree.HEALTH_BONUS_HEARTS[SkillTree.HEALTH_BONUS_HEARTS.length - 1] + mastery);
-			case CORE_MASTERY -> List.of(line(node, 2,
-					pct(mastered(new float[] {SkillTree.MASTERY_MAX_ENERGY_BONUS}, mastery)),
-					pct(mastered(new float[] {SkillTree.MASTERY_SPEED_BONUS}, mastery)),
-					pct(mastered(new float[] {SkillTree.MASTERY_ENERGY_REGEN_BONUS}, mastery))));
 			case EVADE -> desc(node, number(SkillTree.EVADE_DISTANCE[SkillTree.EVADE_DISTANCE.length - 1] + mastery),
 					number(PowerConfig.EVADE_TAP_DISTANCE));
 			case EVADE_MASTERY -> desc(node, pct(mastered(SkillTree.EVADE_COST_DISCOUNT, mastery)),
@@ -629,6 +637,41 @@ public class SkillTreeScreen extends Screen {
 		};
 	}
 
+	/** Compact current-to-maximum values for branch mastery nodes with several scaling effects. */
+	private static List<Component> describeMasteryRange(SkillNode node, int rank, int cap) {
+		return switch (node) {
+			case CORE_MASTERY -> List.of(line(node, 2,
+					masteryRange(rank, cap, r -> SkillTree.coreMasteryBonus(SkillTree.MASTERY_MAX_ENERGY_BONUS, r) * 100.0),
+					masteryRange(rank, cap, r -> SkillTree.coreMasteryBonus(SkillTree.MASTERY_SPEED_BONUS, r) * 100.0),
+					masteryRange(rank, cap, r -> SkillTree.coreMasteryBonus(SkillTree.MASTERY_ENERGY_REGEN_BONUS, r) * 100.0)));
+			case LAUNCH_MASTERY -> List.of(
+					line(node, 2, masteryRange(rank, cap, r -> SkillTree.launchPickupHealthFraction(r) * 100.0)),
+					line(node, 3, masteryRange(rank, cap, r -> SkillTree.launchDoubleHitChance(r) * 100.0)));
+			case WEAPON_ULTIMATE -> List.of(
+					line(node, 1, masteryRange(rank, cap, r -> SkillTree.gripInitialHitDamageBonus(r) * 100.0)),
+					line(node, 6, masteryRange(rank, cap, r -> SkillTree.gripBounceChance(r) * 100.0),
+							number(SkillTree.GRIP_BOUNCE_RANGE)),
+					line(node, 2, masteryRange(rank, cap, SkillTree::shatterExtraPellets),
+							masteryRange(rank, cap, r -> (SkillTree.shatterFireRateMultiplier(r) - 1.0) * 100.0)),
+					line(node, 3, masteryRange(rank, cap, r -> SkillTree.spinDamageBonus(r) * 100.0),
+							masteryRange(rank, cap, r -> SkillTree.spinAmmoCostMultiplier(r) * 100.0),
+							preciseNumber(SkillTree.SPIN_FIRE_RATE_MULTIPLIER)),
+					line(node, 4, number(SkillTree.PIERCE_FIRE_COOLDOWN / 20.0), pct(SkillTree.PIERCE_DAMAGE_BONUS)),
+					line(node, 7, masteryRange(rank, cap, r -> SkillTree.pierceHeadshotDamageBonus(r) * 100.0),
+							masteryRange(rank, cap, r -> SkillTree.pierceRangeDamageMultiplier(r, SkillTree.PIERCE_LONG_RANGE)),
+							number(SkillTree.PIERCE_LONG_RANGE)),
+					line(node, 5, masteryRange(rank, cap, SkillTree::chargeSpeedMultiplier), number(SkillTree.CHARGE_BLAST_RADIUS_MULTIPLIER),
+							masteryRange(rank, cap, r -> SkillTree.chargeDamageBonus(r) * 100.0)));
+			default -> List.of();
+		};
+	}
+
+	private static String masteryRange(int rank, int cap, IntToDoubleFunction value) {
+		String current = preciseNumber(value.applyAsDouble(rank), 3);
+		String max = preciseNumber(value.applyAsDouble(cap), 3);
+		return current.equals(max) ? current : current + "→" + max;
+	}
+
 	/** What level {@code level} (1-based) of a node gives, one or more lines. */
 	private static List<Component> describe(SkillNode node, int level) {
 		int i = level - 1;
@@ -637,10 +680,7 @@ public class SkillTreeScreen extends Screen {
 			case CORE_ENERGY -> desc(node, pct(SkillTree.MAX_ENERGY_BONUS[i]));
 			case CORE_ENERGY_REGEN -> desc(node, pct(SkillTree.ENERGY_REGEN_BONUS[i]));
 			case CORE_HEALTH -> desc(node, SkillTree.HEALTH_BONUS_HEARTS[i]);
-			case CORE_MASTERY -> List.of(
-					line(node, 1),
-					line(node, 2, pct(SkillTree.MASTERY_MAX_ENERGY_BONUS), pct(SkillTree.MASTERY_SPEED_BONUS),
-							pct(SkillTree.MASTERY_ENERGY_REGEN_BONUS)));
+			case CORE_MASTERY -> List.of(line(node, 1));
 			case EVADE -> desc(node, number(SkillTree.EVADE_DISTANCE[i]),
 					number(Math.min(PowerConfig.EVADE_TAP_DISTANCE, SkillTree.EVADE_DISTANCE[i])));
 			case EVADE_MASTERY -> desc(node, pct(SkillTree.EVADE_COST_DISCOUNT[i]), pct(SkillTree.EVADE_AMMO_BACK[i]));
@@ -653,19 +693,14 @@ public class SkillTreeScreen extends Screen {
 			case WEAPON_COOLING -> level >= SkillTree.NO_OVERHEAT_LEVEL
 					? List.of(desc(node, pct(SkillTree.AMMO_REGEN_BONUS[i])).getFirst(), line(node, 2))
 					: desc(node, pct(SkillTree.AMMO_REGEN_BONUS[i]));
-			case WEAPON_ULTIMATE -> List.of(
-					line(node, 1),
-					line(node, 2, SkillTree.SHATTER_EXTRA_PELLETS),
-					line(node, 3, number(SkillTree.SPIN_FIRE_RATE_MULTIPLIER), number(SkillTree.SPIN_DAMAGE_MULTIPLIER)),
-					line(node, 4, number(SkillTree.PIERCE_FIRE_COOLDOWN / 20f), pct(SkillTree.PIERCE_DAMAGE_BONUS)),
-					line(node, 5, number(SkillTree.CHARGE_BLAST_RADIUS_MULTIPLIER), pct(SkillTree.CHARGE_DAMAGE_BONUS)));
+			case WEAPON_ULTIMATE -> List.of();
 			case SEIZE -> desc(node, pct(SkillTree.SEIZE_HEALTH_FRACTION[i]));
 			case LAUNCH_EFFICIENCY -> desc(node, pct(SkillTree.LAUNCH_COST_DISCOUNT[i]));
 			case LAUNCH_PROJECTILES -> desc(node, pct(SkillTree.PROJECTILE_DAMAGE_BONUS[i]));
 			case LAUNCH_POWER -> level == 1
 					? List.of(desc(node, pct(SkillTree.LAUNCH_DAMAGE_BONUS[i])).getFirst(), line(node, 2))
 					: desc(node, pct(SkillTree.LAUNCH_DAMAGE_BONUS[i]));
-			case LAUNCH_MASTERY -> List.of(line(node, 1), line(node, 2, pct(PowerConfig.LAUNCH_MOB_HEALTH_FRACTION)));
+			case LAUNCH_MASTERY -> List.of(line(node, 1, PowerConfig.LAUNCH_MAX_HELD));
 		};
 	}
 
@@ -689,7 +724,11 @@ public class SkillTreeScreen extends Screen {
 
 	/** Up to two decimals, trailing zeros dropped (48.96, 4.08, 49.92, 96): for the 2% Ground Slam mastery steps. */
 	private static String preciseNumber(double value) {
-		return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+		return preciseNumber(value, 2);
+	}
+
+	private static String preciseNumber(double value, int decimals) {
+		return BigDecimal.valueOf(value).setScale(decimals, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
 	}
 
 	private static int mix(int a, int b, float t) {

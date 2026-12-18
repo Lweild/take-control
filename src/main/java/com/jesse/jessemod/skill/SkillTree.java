@@ -11,10 +11,10 @@ import net.minecraft.world.entity.player.Player;
  * works on both sides: a player's {@link SkillData} is synced to their own client, so the HUD and
  * client-side prediction see the same values the server uses.
  * <p>
- * Percent bonuses all add up (e.g. Core speed 60% + mastery 20% = +80%), and multiply the base
- * values from {@link PowerConfig} / {@link WeaponForm}, which stay player-tunable in the config.
+ * Stat bonuses add up (e.g. Core speed 60% + mastery 20% = +80%) before multiplying the base
+ * values from {@link PowerConfig} / {@link WeaponForm}. Spin and headshot multipliers apply on top.
  * Tables are indexed by level - 1. Creative players count as having the whole tree maxed.
- * Mastery (see {@link #masteryCap}) adds to the level 3 values once the tree is maxed.
+ * Mastery (see {@link #masteryCap}) builds on a node's maximum level once the tree is maxed.
  */
 public final class SkillTree {
 	private SkillTree() {}
@@ -54,22 +54,31 @@ public final class SkillTree {
 	public static final float[] AMMO_REGEN_BONUS = {0.15f, 0.30f, 0.45f};
 	/** Weapon cooling at this level: emptying the magazine no longer overheats the weapon. */
 	public static final int NO_OVERHEAT_LEVEL = 3;
-	/** Ultimates. Grip: a shot that hits gives its ammo back. */
+	/** Grip mastery searches this far from each impact for the next target. */
+	public static final double GRIP_BOUNCE_RANGE = 10.0;
+	private static final float GRIP_MAX_BOUNCE_CHANCE = 2.5f;
+	private static final float GRIP_MAX_INITIAL_HIT_DAMAGE_BONUS = 0.50f;
 	public static final int SHATTER_EXTRA_PELLETS = 4;
+	private static final int SHATTER_MAX_EXTRA_PELLETS = 6;
 	public static final double SHATTER_SPREAD_MULTIPLIER = 1.5;
 	/**
-	 * Spin: four times the magazine (a quarter of the ammo per shot), 2.25x the fire rate
-	 * (22.5 shots a second) and 1.2x damage (on top of Weapon Damage, not added to it).
+	 * Spin keeps the 2.25x firing rate. Mastery scales ammo cost from 1/4 to 1/6
+	 * and adds 20% to 100% of base damage.
 	 */
 	public static final float SPIN_AMMO_COST_MULTIPLIER = 0.25f;
+	private static final float SPIN_MIN_AMMO_COST_MULTIPLIER = 1f / 6f;
 	public static final float SPIN_FIRE_RATE_MULTIPLIER = 2.25f;
-	public static final float SPIN_DAMAGE_MULTIPLIER = 1.2f;
+	private static final float SPIN_DAMAGE_BONUS = 0.20f;
+	private static final float SPIN_MAX_DAMAGE_BONUS = 1.00f;
 	/** Pierce: no charge, fires on click, at most once a second, and +100% damage. */
 	public static final int PIERCE_FIRE_COOLDOWN = 20;
 	public static final float PIERCE_DAMAGE_BONUS = 1.00f;
-	/** Charge: blasts are twice as wide, +75% damage. */
+	public static final double PIERCE_LONG_RANGE = 30.0;
+	private static final float PIERCE_MAX_HEADSHOT_DAMAGE_BONUS = 1.50f;
+	/** Charge: blasts are twice as wide, +75% to +150% damage. */
 	public static final float CHARGE_BLAST_RADIUS_MULTIPLIER = 2f;
 	public static final float CHARGE_DAMAGE_BONUS = 0.75f;
+	private static final float CHARGE_MAX_DAMAGE_BONUS = 1.50f;
 
 	// ---- Offensive ----------------------------------------------------------------
 	public static final float[] SEIZE_HEALTH_FRACTION = {0.10f, 0.20f, 0.30f};
@@ -77,21 +86,24 @@ public final class SkillTree {
 	/** Extra damage for caught projectiles (on top of the Launch damage bonus). */
 	public static final float[] PROJECTILE_DAMAGE_BONUS = {0.15f, 0.30f, 0.45f};
 	public static final float[] LAUNCH_DAMAGE_BONUS = {0.40f, 0.60f, 0.80f};
+	/** Extra fraction of max health added to the pickup threshold at full mastery. */
+	private static final float LAUNCH_MASTERY_HEALTH_BONUS = 0.25f;
 
 	// ---- Mastery ----------------------------------------------------------------------
 	/*
-	 * Opens once the whole tree is maxed. A mastery point raises one skill's level 3 bonus by one
-	 * percentage point (every bonus of that skill at once), or by one heart / one durability for
-	 * Vitality and Shield, up to twice the level 3 value. A bonus only counts while its skill is maxed.
-	 * Defensive Mastery (one level, no bonus of its own) takes 2% Ground Slam reach and radius a point (50 points).
+	 * Most stat skills gain one percentage point, heart, block or durability per mastery point.
+	 * Branch mastery nodes use their own scaling. A bonus only counts while its skill is maxed.
 	 */
+	public static final int CORE_MASTERY_CAP = 50;
+	public static final int WEAPON_MASTERY_CAP = 100;
+	public static final int LAUNCH_MASTERY_CAP = 50;
 	/** One mastery point costs this many XP points (not levels). */
-	public static final int MASTERY_XP_PER_POINT = 200;
+	public static final int MASTERY_XP_PER_POINT = 100;
 	/**
 	 * ...or this many hostile mob kills while mastery is open. A kill counts one per
 	 * {@link #MASTERY_KILL_HEALTH} max health of the victim, never less than one (zombie 1, 28 HP 1.4, Wither 15).
 	 */
-	public static final int MASTERY_KILLS_PER_POINT = 30;
+	public static final int MASTERY_KILLS_PER_POINT = 15;
 	/** Max health (20 = 10 hearts) worth one kill toward a mastery point. */
 	public static final float MASTERY_KILL_HEALTH = 20f;
 	/** What one mastery point adds to a percentage bonus. */
@@ -119,8 +131,7 @@ public final class SkillTree {
 			case CORE_ENERGY -> percentCap(MAX_ENERGY_BONUS);
 			case CORE_ENERGY_REGEN -> percentCap(ENERGY_REGEN_BONUS);
 			case CORE_HEALTH -> lastOf(HEALTH_BONUS_HEARTS); // +1 heart a point
-			case CORE_MASTERY -> Math.max(percentPoints(MASTERY_MAX_ENERGY_BONUS),
-					Math.max(percentPoints(MASTERY_SPEED_BONUS), percentPoints(MASTERY_ENERGY_REGEN_BONUS)));
+			case CORE_MASTERY -> CORE_MASTERY_CAP;
 			case EVADE -> (int) Math.round(lastOf(EVADE_DISTANCE)); // +1 block a point
 			case EVADE_MASTERY -> Math.max(percentCap(EVADE_COST_DISCOUNT), percentCap(EVADE_AMMO_BACK));
 			case PROJECTILE_SLOW -> Math.round((PROJECTILE_SLOW_MAX - lastOf(PROJECTILE_SLOW)) / MASTERY_STEP);
@@ -129,12 +140,13 @@ public final class SkillTree {
 			case WEAPON_AMMO -> percentCap(MAX_AMMO_BONUS);
 			case WEAPON_DAMAGE -> percentCap(WEAPON_DAMAGE_BONUS);
 			case WEAPON_COOLING -> percentCap(AMMO_REGEN_BONUS);
+			case WEAPON_ULTIMATE -> WEAPON_MASTERY_CAP;
 			case SEIZE -> percentCap(SEIZE_HEALTH_FRACTION);
 			case LAUNCH_EFFICIENCY -> percentCap(LAUNCH_COST_DISCOUNT);
 			case LAUNCH_PROJECTILES -> percentCap(PROJECTILE_DAMAGE_BONUS);
 			case LAUNCH_POWER -> percentCap(LAUNCH_DAMAGE_BONUS);
-			// The rest have none.
-			default -> 0;
+			case LAUNCH_MASTERY -> LAUNCH_MASTERY_CAP;
+			case WEAPON_FORMS -> 0;
 		};
 	}
 
@@ -258,12 +270,16 @@ public final class SkillTree {
 		return value(table, level(player, node));
 	}
 
-	/** A Core Mastery bonus, raised by its mastery points up to twice its own value. */
-	private static float coreMastery(Player player, float bonus) {
-		return has(player, SkillNode.CORE_MASTERY) ? withMastery(player, SkillNode.CORE_MASTERY, bonus, 2f * bonus) : 0f;
+	// ---- Core ---------------------------------------------------------------------
+
+	/** Each Core Mastery bonus rises linearly from its base value to twice that value. */
+	public static float coreMasteryBonus(float base, int mastery) {
+		return base * (1f + (float) Math.clamp(mastery, 0, CORE_MASTERY_CAP) / CORE_MASTERY_CAP);
 	}
 
-	// ---- Core ---------------------------------------------------------------------
+	private static float coreMastery(Player player, float bonus) {
+		return has(player, SkillNode.CORE_MASTERY) ? coreMasteryBonus(bonus, mastery(player, SkillNode.CORE_MASTERY)) : 0f;
+	}
 
 	/** Extra movement speed, as a fraction (0.8 = 80% faster). */
 	public static float speedBonus(Player player) {
@@ -351,18 +367,83 @@ public final class SkillTree {
 		return has(player, SkillNode.WEAPON_ULTIMATE);
 	}
 
-	/** Damage multiplier for every hit of {@code form} (pellets, rounds and blasts). */
+	private static float weaponMasteryFraction(int rank) {
+		return Math.clamp(rank, 0, WEAPON_MASTERY_CAP) / (float) WEAPON_MASTERY_CAP;
+	}
+
+	/** A whole unit of chance guarantees one hop; the fractional part is the chance for one more. */
+	public static float gripBounceChance(int rank) {
+		return GRIP_MAX_BOUNCE_CHANCE * weaponMasteryFraction(rank);
+	}
+
+	public static float gripInitialHitDamageBonus(int rank) {
+		return GRIP_MAX_INITIAL_HIT_DAMAGE_BONUS * weaponMasteryFraction(rank);
+	}
+
+	public static int shatterExtraPellets(int rank) {
+		return SHATTER_EXTRA_PELLETS + (int) ((SHATTER_MAX_EXTRA_PELLETS - SHATTER_EXTRA_PELLETS) * weaponMasteryFraction(rank));
+	}
+
+	public static float shatterFireRateMultiplier(int rank) {
+		return 1f + weaponMasteryFraction(rank);
+	}
+
+	/** Shatter's average ticks per shot before scheduling it on whole ticks. */
+	public static double shatterFireInterval(Player player) {
+		return WeaponForm.SHATTER.cooldown / (double) shatterFireRateMultiplier(weaponMasteryRank(player));
+	}
+
+	public static float spinDamageBonus(int rank) {
+		return SPIN_DAMAGE_BONUS + (SPIN_MAX_DAMAGE_BONUS - SPIN_DAMAGE_BONUS) * weaponMasteryFraction(rank);
+	}
+
+	public static float spinAmmoCostMultiplier(int rank) {
+		return SPIN_AMMO_COST_MULTIPLIER + (SPIN_MIN_AMMO_COST_MULTIPLIER - SPIN_AMMO_COST_MULTIPLIER) * weaponMasteryFraction(rank);
+	}
+
+	public static float pierceHeadshotDamageBonus(int rank) {
+		return PIERCE_MAX_HEADSHOT_DAMAGE_BONUS * weaponMasteryFraction(rank);
+	}
+
+	public static float pierceRangeDamageMultiplier(int rank, double distance) {
+		return distance >= PIERCE_LONG_RANGE ? 1f + weaponMasteryFraction(rank) : 1f;
+	}
+
+	public static float chargeSpeedMultiplier(int rank) {
+		return 1f + weaponMasteryFraction(rank);
+	}
+
+	public static float chargeDamageBonus(int rank) {
+		return CHARGE_DAMAGE_BONUS + (CHARGE_MAX_DAMAGE_BONUS - CHARGE_DAMAGE_BONUS) * weaponMasteryFraction(rank);
+	}
+
+	public static int weaponMasteryRank(Player player) {
+		return mastery(player, SkillNode.WEAPON_ULTIMATE);
+	}
+
+	/** Damage multiplier shared by every hit of the form, before bonuses specific to the hit. */
 	public static float weaponDamageMultiplier(Player player, WeaponForm form) {
 		float bonus = mastered(player, SkillNode.WEAPON_DAMAGE, WEAPON_DAMAGE_BONUS);
-		if (form == WeaponForm.CHARGE && hasUltimate(player)) bonus += CHARGE_DAMAGE_BONUS;
-		if (form == WeaponForm.PIERCE && hasUltimate(player)) bonus += PIERCE_DAMAGE_BONUS;
-		float multiplier = 1f + bonus;
-		if (form == WeaponForm.SPIN && hasUltimate(player)) multiplier *= SPIN_DAMAGE_MULTIPLIER;
-		return multiplier;
+		if (hasUltimate(player)) {
+			bonus += switch (form) {
+				case SPIN -> spinDamageBonus(weaponMasteryRank(player));
+				case PIERCE -> PIERCE_DAMAGE_BONUS;
+				case CHARGE -> chargeDamageBonus(weaponMasteryRank(player));
+				default -> 0f;
+			};
+		}
+		return 1f + bonus;
+	}
+
+	/** The fraction of base damage added by a headshot. */
+	public static float headshotDamageBonus(WeaponForm form, int rank) {
+		float bonus = PowerConfig.HEADSHOT_MULTIPLIER - 1f;
+		if (form == WeaponForm.PIERCE) bonus += pierceHeadshotDamageBonus(rank);
+		return bonus;
 	}
 
 	public static float ammoCost(Player player, WeaponForm form) {
-		return form == WeaponForm.SPIN && hasUltimate(player) ? form.ammoCost * SPIN_AMMO_COST_MULTIPLIER : form.ammoCost;
+		return form == WeaponForm.SPIN && hasUltimate(player) ? form.ammoCost * spinAmmoCostMultiplier(weaponMasteryRank(player)) : form.ammoCost;
 	}
 
 	/** With its ultimate, Pierce fires on click like Grip instead of charging. */
@@ -373,6 +454,7 @@ public final class SkillTree {
 	/** Ticks between shots for SEMI / AUTO fire (see {@link #fireMode}). */
 	public static int fireCooldown(Player player, WeaponForm form) {
 		if (form == WeaponForm.PIERCE && hasUltimate(player)) return PIERCE_FIRE_COOLDOWN;
+		if (form == WeaponForm.SHATTER) return (int) Math.round(shatterFireInterval(player));
 		return form.cooldown;
 	}
 
@@ -386,7 +468,7 @@ public final class SkillTree {
 	}
 
 	public static int pellets(Player player, WeaponForm form) {
-		return form == WeaponForm.SHATTER && hasUltimate(player) ? form.pellets + SHATTER_EXTRA_PELLETS : form.pellets;
+		return form == WeaponForm.SHATTER && hasUltimate(player) ? form.pellets + shatterExtraPellets(weaponMasteryRank(player)) : form.pellets;
 	}
 
 	public static double spread(Player player, WeaponForm form) {
@@ -414,5 +496,28 @@ public final class SkillTree {
 		float bonus = mastered(player, SkillNode.LAUNCH_POWER, LAUNCH_DAMAGE_BONUS);
 		if (projectile) bonus += mastered(player, SkillNode.LAUNCH_PROJECTILES, PROJECTILE_DAMAGE_BONUS);
 		return 1f + bonus;
+	}
+
+	/** Highest fraction of max health at which Launch can pick up a mob. */
+	public static float launchPickupHealthFraction(int masteryPoints) {
+		return Math.min(1f, PowerConfig.LAUNCH_MOB_HEALTH_FRACTION
+				+ LAUNCH_MASTERY_HEALTH_BONUS * launchMasteryFraction(masteryPoints));
+	}
+
+	public static float launchPickupHealthFraction(Player player) {
+		return launchPickupHealthFraction(mastery(player, SkillNode.LAUNCH_MASTERY));
+	}
+
+	/** Chance that a thrown object deals a second hit to each target it damages. */
+	public static float launchDoubleHitChance(int masteryPoints) {
+		return launchMasteryFraction(masteryPoints);
+	}
+
+	public static float launchDoubleHitChance(Player player) {
+		return launchDoubleHitChance(mastery(player, SkillNode.LAUNCH_MASTERY));
+	}
+
+	private static float launchMasteryFraction(int masteryPoints) {
+		return Math.clamp(masteryPoints, 0, LAUNCH_MASTERY_CAP) / (float) LAUNCH_MASTERY_CAP;
 	}
 }

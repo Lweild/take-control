@@ -35,6 +35,8 @@ public final class PowerState {
 	public WeaponForm triggerForm = WeaponForm.GRIP;
 	/** Ticks until the weapon may fire again (own timer, so it never blocks right-click aiming). */
 	public int fireCooldown;
+	/** Fractional ticks carried between Shatter shots to preserve its sustained fire rate. */
+	public double shatterCooldownRemainder;
 	/** Fractional shots carried between AUTO volleys (for a fire rate that isn't whole shots per cycle). */
 	public float shotCredit;
 

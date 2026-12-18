@@ -128,6 +128,8 @@ public final class ClientAbilityController {
 			evadeHeld = false;
 			return;
 		}
+		// Client ticks continue in pause screens. Keep ability timers in step with the paused world.
+		if (mc.isPaused()) return;
 		updateTargets(mc, player, level);
 		handleKeys(mc, player);
 		ClientFormWheel.tick(mc, player);

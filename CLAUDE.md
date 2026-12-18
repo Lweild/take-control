@@ -29,7 +29,7 @@ export JAVA_HOME="$HOME/.jdks/temurin-25.0.5.1"
   `jessemod-gametest`). It drives the real game through keybinds/mouse (`TestInput`) and asserts on
   server state. Run only the relevant tests with `-Ptests=` (comma-separated, any order; the full run is
   ~2 min, one test ~40 s): `./gradlew runClientGameTest -Ptests=launch,shield`. Names: `locks`, `skilltree`,
-  `buypoints`, `mastery`, `masterykills`, `firing`, `formwheel`, `formdamage`, `chargecontact`, `headshots`, `launch`,
+  `buypoints`, `mastery`, `masterykills`, `masteryranks`, `firing`, `formwheel`, `formdamage`, `chargecontact`, `headshots`, `weaponmastery`, `launch`, `launchmastery`,
   `tridentcatch`, `tntcatch`, `seize`, `evade`, `evadestep`, `shield`, `stasisfield`, `levitate`, `levitatewater`,
   `slam`, `hoverhit`, `slaminvuln`, `slammastery`, `soulbound`, `hud`, `hudeditor`, `parrytransfer`.
   Groups are `skills`, `weapon` and `abilities`. Each test starts from
@@ -158,7 +158,7 @@ removal. Non-owners: `Soulbound.refuseIfNotOwner` in `WeaponFiring.onTrigger`, f
 `ClientWeaponController`.
 
 **Shot particles:** hitscan forms pick their trail/impact in `WeaponFiring.shotLook` (one look per form). The server
-sends one `Shot` payload per shot (all pellets) to players within 32 blocks of its path and `client/ShotEffects`
+sends one `Shot` payload per shot (all pellets) plus one per Grip bounce to players within 32 blocks of each path and `client/ShotEffects`
 spawns the particles; never `sendParticles` per trail point (a packet per point per player: ~900/s for Spin).
 Charge rounds detonate on first contact (`ChargeRoundEntity.findContact`, run on both sides: the client stops the round at the
 surface instead of predicting through it): collidable blocks, `Hitscan.canHit` entities and other players' Launch objects,
@@ -208,6 +208,9 @@ The entity type is `noSave`, so anything it carries must be settled synchronousl
 `AFTER_PLAYER_CHANGE_LEVEL`. Modes HELD / LAUNCHED / RETURNING; it runs the same movement
 code on client and server for lag-free following, and only the server resolves hits. Up to 3 are held (ids in
 `PowerState.heldIds`, one hold slot each); throws pair objects to targets left-to-right on screen.
+`LaunchAbility.throwAll` rolls Launch Mastery independently per object. The server carries the result on
+that object for its direct and collateral hits. For TNT, the blast calculator records damage per target
+and repeats those hits after a single explosion.
 `client/render/LaunchedBlockRenderer` draws blocks via `FallingBlockRenderer` and bodies via a client-only dummy of the
 mob drawn by its own vanilla renderer. Damage density comes from the data tags
 `data/jessemod/tags/{block,entity_type}/dense_launchables.json` (`entity/LaunchDamage`).
@@ -230,13 +233,19 @@ gate itself since it runs the physics). `/jessemod skills` (`command/SkillsComma
 levels, maxes and resets; ask before adding another source of points. The gametest
 starts with the skill tests (`testLocks`, `testSkillTree`, ...) on the player's own tree; then `giveTestKit` `set`s a kit
 that unlocks every ability at levels matching the old defaults (no stat skills), so the later tests keep base numbers.
-**Mastery** opens once the tree is maxed (`SkillData.isTreeMaxed`, or creative: `SkillTree.masteryOpen`). `SkillData`
-also holds per-node mastery levels, unspent mastery points and kill progress; `SkillTree.masteryCap(node)` (points =
-percent of the level 3 bonus, so 2x it; +1 heart / +1 durability for Vitality / Shield; Stasis Field stops at 95%;
-Evade: +1 block a point; Defensive Mastery: 50 points of +2% Ground Slam reach and radius) and the private `mastered(...)` add it into every query, and only while that node is maxed (creative
-uses its real mastery, not a maxed one). Points: `SkillManager.buyMasteryPoint` (200 XP) and `onDeath` (30 hostile
-kills, each worth `SkillTree.masteryKillTenths`: max health / 20, at least 1, kept in tenths; saved as
-`mastery_kill_tenths`, old saves' whole `mastery_kills` still read). The `SpendSkillPoint` / `BuySkillPoint` payloads carry a `mastery` flag; reset refunds mastery into points,
+**Mastery** opens once the tree is maxed or the player is in creative (`SkillTree.masteryOpen`).
+`SkillData` holds per-node mastery levels, unspent mastery points and kill progress. `SkillTree.masteryCap(node)`
+limits most percentage bonuses to twice the level 3 value. Vitality, Shield and Evade gain one heart,
+one durability or one block per point respectively. Stasis Field caps at 95%. Defensive Mastery takes
+50 points of +2% Ground Slam reach and radius.
+Core and Launch Mastery each take 50 points. Weapon Mastery takes 100 shared across all forms.
+The shared `SkillTree` queries apply mastery only while each node is maxed. Creative uses its actual investment.
+`SkillManager.buyMasteryPoint` costs 100 XP and `onDeath` awards a point per 15 hostile kill credits.
+`SkillTree.masteryKillTenths` divides max health by 20 with a minimum of one credit and stores tenths
+in `mastery_kill_tenths`. Old saves can also supply whole `mastery_kills`. Loading converts progress at or above the threshold
+through `SkillData.addMasteryKills`. The skill tree uses vanilla single-player pause. `SkillManager.spendXp`
+sends the XP update during pause because the integrated server skips the usual player tick.
+The `SpendSkillPoint` / `BuySkillPoint` payloads carry a `mastery` flag; reset refunds mastery into points,
 but on a maxed tree the screen's reset (`SkillManager.reset`) refunds only mastery (`SkillData.resetMastery`; the
 command still resets everything). Right-click on a node sends `RefundMasteryPoint` (`SkillManager.refundMastery`).
 Shift-click and Shift-right-click send the serverbound `BulkMastery` fill/refund request. The server checks the

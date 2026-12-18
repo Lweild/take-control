@@ -76,7 +76,11 @@ public final class SkillData {
 
 	private static SkillData fromSaved(Map<String, Integer> levelsById, int points, Map<String, Integer> masteryById,
 									   int masteryPoints, Optional<Integer> legacyKills, Optional<Integer> killTenths) {
-		int tenths = killTenths.orElseGet(() -> legacyKills.orElse(0) * 10);
+		int tenths = killTenths.orElseGet(() -> (int) Math.clamp(10L * legacyKills.orElse(0), 0L, Integer.MAX_VALUE));
+		// Progress saved before the cost dropped can already cover a point at the new rate.
+		if (tenths >= SkillTree.MASTERY_KILLS_PER_POINT * 10) {
+			return new SkillData(fromId(levelsById), points, fromId(masteryById), masteryPoints, 0).addMasteryKills(tenths);
+		}
 		return new SkillData(fromId(levelsById), points, fromId(masteryById), masteryPoints, tenths);
 	}
 

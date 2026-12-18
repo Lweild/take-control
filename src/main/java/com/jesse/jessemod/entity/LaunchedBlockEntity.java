@@ -119,6 +119,8 @@ public class LaunchedBlockEntity extends Entity {
 
 	private int flightTicks;
 	private int heldTicks;
+	/** Server only: the mastery roll for this throw, shared by its direct hit and any secondary targets. */
+	private boolean doubleHit;
 	/** Client only: the drawn size, easing toward {@link #HELD_RENDER_SCALE} while held and 1 otherwise. */
 	private float renderScale = 1f;
 	private float renderScaleO = 1f;
@@ -338,8 +340,9 @@ public class LaunchedBlockEntity extends Entity {
 
 	// ---- Commands -------------------------------------------------------------
 
-	/** Throw it. {@code target} may be null to fly straight along {@code dir}. */
-	public void launch(Entity target, Vec3 dir) {
+	/** Throw it from the server. {@code target} may be null to fly straight along {@code dir}. */
+	public void launch(Entity target, Vec3 dir, boolean doubleHit) {
+		this.doubleHit = doubleHit;
 		entityData.set(DATA_TARGET, target == null ? -1 : target.getId());
 		entityData.set(DATA_MODE, MODE_LAUNCHED);
 		setDeltaMovement(dir.normalize().scale(PowerConfig.LAUNCH_SPEED));
@@ -655,9 +658,9 @@ public class LaunchedBlockEntity extends Entity {
 		if (explodesOnImpact()) {
 			// No impact damage (and no collateral): the blast does the work.
 			setPos(victim.getX(), victim.getY() + victim.getBbHeight() * 0.5 - halfHeight(), victim.getZ());
-			// Like a Charge round's contact: clear the direct victim's immunity frames, or a hit just
-			// before (another TNT, a weapon shot) would swallow most of the blast.
-			if (owner != null && Hitscan.canHit(owner, victim)) victim.invulnerableTime = 0;
+			// Keep the direct hit's cooldown handling for ordinary blasts. A double-hit blast does
+			// this for every blast victim so both hits register, including on secondary targets.
+			if (!doubleHit && owner != null && Hitscan.canHit(owner, victim)) victim.invulnerableTime = 0;
 			explode(level, owner);
 			return;
 		}
@@ -671,8 +674,11 @@ public class LaunchedBlockEntity extends Entity {
 	}
 
 	private void damage(ServerLevel level, Entity victim, DamageSource source, float amount, Vec3 vel, double knockScale) {
-		victim.invulnerableTime = 0;
-		if (victim.hurtServer(level, source, amount)) {
+		boolean hurt = LaunchDamage.hitIgnoringCooldown(level, victim, source, amount);
+		if (doubleHit && amount > 0f && victim.isAlive()) {
+			hurt |= LaunchDamage.hitIgnoringCooldown(level, victim, source, amount);
+		}
+		if (hurt) {
 			Vec3 push = vel.normalize().scale((isDense() ? 1.6 : 0.9) * knockScale);
 			victim.push(push.x, (isDense() ? 0.5 : 0.35) * knockScale, push.z);
 			victim.hurtMarked = true;
@@ -726,7 +732,7 @@ public class LaunchedBlockEntity extends Entity {
 		if (isRemoved()) return;
 		Vec3 c = center();
 		ChargeRoundEntity.blast(level, this, owner, c, ChargeRoundEntity.blastCenterDamage(owner),
-				ChargeRoundEntity.singleRoundBlastRadius(owner));
+				ChargeRoundEntity.singleRoundBlastRadius(owner), doubleHit);
 		// The blast's own puff is the small one; TNT should look like TNT.
 		level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, c.x, c.y, c.z, 1, 0, 0, 0, 0);
 		returnStack = ItemStack.EMPTY; // an inventory TNT was used up

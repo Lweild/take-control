@@ -9,7 +9,10 @@ import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.state.BlockState;
@@ -22,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 /** Instant ray-traced shots ("hitscan") used by Grip, Shatter, Spin and Pierce. */
 public final class Hitscan {
@@ -176,6 +180,37 @@ public final class Hitscan {
 	 */
 	public static boolean isTargetable(Entity viewer, Entity e) {
 		return e instanceof LivingEntity && !(e instanceof ArmorStand) && canHit(viewer, e) && !SeizeAbility.isAllyOf(e, viewer);
+	}
+
+	/** Closest visible Grip ricochet target from the last impact, excluding the entity it came from. */
+	public static LivingEntity nearestRicochetTarget(ServerLevel level, Player shooter, Entity previous, Vec3 from, double range) {
+		AABB area = AABB.ofSize(from, range * 2, range * 2, range * 2);
+		LivingEntity closest = null;
+		double closestSqr = range * range;
+		for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, area,
+				e -> e != previous && isRicochetTarget(level, shooter, e))) {
+			Vec3 to = target.getBoundingBox().getCenter();
+			double distanceSqr = from.distanceToSqr(to);
+			if (distanceSqr > closestSqr || loadedFraction(level, from, to) < 1.0) continue;
+			if (level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, shooter))
+					.getType() != HitResult.Type.MISS) continue;
+			closest = target;
+			closestSqr = distanceSqr;
+		}
+		return closest;
+	}
+
+	private static boolean isRicochetTarget(ServerLevel level, Player shooter, LivingEntity target) {
+		if (!isTargetable(shooter, target) || shooter.isAlliedTo(target)) return false;
+		if (target instanceof Player player) return !player.getAbilities().invulnerable;
+		if (!(target instanceof Enemy) && !(target instanceof Mob mob && mob.getTarget() == shooter)) return false;
+		if (target instanceof OwnableEntity owned) {
+			LivingEntity owner = owned.getOwner();
+			if (owner == shooter || (owner != null && shooter.isAlliedTo(owner))) return false;
+		}
+		UUID seizerId = SeizeAbility.getSeizer(target);
+		Player seizer = seizerId == null ? null : level.getServer().getPlayerList().getPlayer(seizerId);
+		return seizer == null || !shooter.isAlliedTo(seizer);
 	}
 
 	/** Deal weapon damage, bypassing the usual 10-tick hurt cooldown so rapid fire isn't swallowed. */

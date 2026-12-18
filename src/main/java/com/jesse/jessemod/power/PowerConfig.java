@@ -28,7 +28,7 @@ public final class PowerConfig {
 	/** Shatter does full damage up to this distance, then falls off toward {@link #SHATTER_MIN_FALLOFF} at max range. */
 	public static double SHATTER_FULL_DAMAGE_RANGE = 4.0;
 	public static final float SHATTER_MIN_FALLOFF = 0.2f;
-	/** Hitscan forms (Grip, Shatter, Spin, Pierce) deal this much more on a headshot. Charge rounds don't. */
+	/** A factor of 1.5 adds half the base shot damage to a hitscan headshot. */
 	public static float HEADSHOT_MULTIPLIER = 1.5f;
 	/** The head zone starts this far below the eyes, as a share of the mob's height (min 0.2 blocks). */
 	public static final double HEAD_ZONE_FRACTION = 0.13;
@@ -76,7 +76,7 @@ public final class PowerConfig {
 	public static final float LAUNCH_MAX_HARDNESS = 60f;
 	/** How many objects can be held at once (first with the Launch key, the rest with right-click). */
 	public static int LAUNCH_MAX_HELD = 3;
-	/** A mob at or below this fraction of max health can be picked up (it dies and its body is held). */
+	/** Base mob pickup threshold as a fraction of max health, before Launch Mastery points. */
 	public static float LAUNCH_MOB_HEALTH_FRACTION = 0.25f;
 	/** Extra targets for multi-object throws are picked from this wider cone. */
 	public static final double LAUNCH_MULTI_TARGET_CONE_DEG = 25.0;
